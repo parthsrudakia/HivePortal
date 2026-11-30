@@ -1276,3 +1276,63 @@ export async function sendEmergencyContactRequest(
     { type: "emergency_contact", context },
   );
 }
+
+// ----------------------------------------------------------------------------
+// Move-out notice: sent the day before a tenant's move-out date (text + email,
+// see move-out-notice.ts). Branded via Resend and signed by Parth for non-NY;
+// plain unbranded Gmail for NY. The text message is MOVE_OUT_NOTICE_TEXT alone.
+// ----------------------------------------------------------------------------
+
+export const MOVE_OUT_NOTICE_TEXT =
+  "Please throw out any items in the refrigerator/freezer. Also any big trash items in your room.";
+
+const MOVE_OUT_NOTICE_SUBJECT = "Move-out reminder";
+
+export async function sendMoveOutNotice(
+  to: string,
+  n: { firstName: string; unitLabel: string },
+): Promise<SendResult> {
+  const text = `Hi ${n.firstName},\n\n${MOVE_OUT_NOTICE_TEXT}\n\nThanks,\nParth`;
+  const html = `<div style="margin:0; padding:20px 12px; background:#f5f2ed; font-family:'DM Sans',Arial,Helvetica,sans-serif;">
+  <div style="max-width:480px; margin:0 auto; background:#fefdfb; border:1px solid #e8e3db; border-radius:16px; overflow:hidden;">
+    <div style="height:6px; background:#d4920b;"></div>
+    <div style="padding:24px 20px;">
+      <h1 style="margin:0 0 16px; font-size:22px; line-height:1.25; color:#1a1a18; font-weight:600;">Move-out reminder</h1>
+      <p style="margin:0; font-size:15px; color:#1a1a18; line-height:1.5;">Hi ${escapeHtml(n.firstName)},</p>
+      <p style="margin:14px 0 0; font-size:15px; color:#1a1a18; line-height:1.5;">${escapeHtml(MOVE_OUT_NOTICE_TEXT)}</p>
+      <p style="margin:20px 0 0; font-size:15px; color:#1a1a18; line-height:1.5;">Thanks,<br>Parth</p>
+    </div>
+  </div>
+</div>`;
+  return sendViaResend(
+    { to, from: resendFrom(), replyTo: process.env.RESEND_REPLY_TO, subject: MOVE_OUT_NOTICE_SUBJECT, text, html },
+    { type: "move_out_notice", context: n.unitLabel },
+  );
+}
+
+export async function sendMoveOutNoticeGmail(
+  to: string,
+  n: { firstName: string; unitLabel: string },
+): Promise<SendResult> {
+  const text = `Hi ${n.firstName},\n\n${MOVE_OUT_NOTICE_TEXT}\n\nThanks`;
+  const tracked = trackedPlainText(text);
+  const result = await sendGmailMessage({
+    to,
+    subject: MOVE_OUT_NOTICE_SUBJECT,
+    text,
+    html: tracked.html,
+  });
+  await logEmail({
+    type: "move_out_notice",
+    recipient: to,
+    subject: MOVE_OUT_NOTICE_SUBJECT,
+    context: `${n.unitLabel} · new_york_gmail`,
+    channel: "gmail",
+    status: result.ok ? "sent" : "failed",
+    error: result.ok ? null : result.error,
+    resend_id: result.ok ? result.id || null : null,
+    track_id: result.ok ? tracked.trackId : null,
+    attempts: result.attempts,
+  });
+  return result;
+}

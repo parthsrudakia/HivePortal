@@ -2408,6 +2408,7 @@ export type Database = {
           lease_start_date: string | null
           monthly_rent: number
           move_out_date: string | null
+          move_out_notice_sent_at: string | null
           notes: string | null
           pause_source: string | null
           paused_at: string | null
@@ -2432,6 +2433,7 @@ export type Database = {
           lease_start_date?: string | null
           monthly_rent: number
           move_out_date?: string | null
+          move_out_notice_sent_at?: string | null
           notes?: string | null
           pause_source?: string | null
           paused_at?: string | null
@@ -2456,6 +2458,7 @@ export type Database = {
           lease_start_date?: string | null
           monthly_rent?: number
           move_out_date?: string | null
+          move_out_notice_sent_at?: string | null
           notes?: string | null
           pause_source?: string | null
           paused_at?: string | null

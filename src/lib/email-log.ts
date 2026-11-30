@@ -16,7 +16,8 @@ export type EmailType =
   | "board"
   | "utility_charge"
   | "other_charge"
-  | "emergency_contact";
+  | "emergency_contact"
+  | "move_out_notice";
 
 export const EMAIL_TYPE_LABELS: Record<EmailType, string> = {
   rent_reminder: "Rent reminder (monthly)",
@@ -35,6 +36,7 @@ export const EMAIL_TYPE_LABELS: Record<EmailType, string> = {
   utility_charge: "Utility charge notice",
   other_charge: "Ledger charge notice",
   emergency_contact: "Emergency contact request",
+  move_out_notice: "Move-out notice (day before)",
 };
 
 /**

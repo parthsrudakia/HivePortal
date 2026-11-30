@@ -89,6 +89,10 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     this.filters.push((r) => r[col] != null && cmp(r[col], v) > 0);
     return this;
   }
+  lte(col: string, v: unknown) {
+    this.filters.push((r) => r[col] != null && cmp(r[col], v) <= 0);
+    return this;
+  }
   gte(col: string, v: unknown) {
     this.filters.push((r) => r[col] != null && cmp(r[col], v) >= 0);
     return this;

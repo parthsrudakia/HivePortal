@@ -12,7 +12,9 @@
  *   8. send any "Other" charge emails the per-minute pg_cron missed,
  *   9. check the Gmail (NY) and Outlook (work) mailboxes can still sign in,
  *  10. listings bot safety net: post any inventory change / reminder the
- *      per-minute pg_cron missed (rooms also change with the date alone).
+ *      per-minute pg_cron missed (rooms also change with the date alone),
+ *  11. text + email tomorrow's move-outs the "clear the fridge and big trash"
+ *      notice.
  */
 
 import { NextResponse, type NextRequest } from "next/server";
@@ -29,6 +31,7 @@ import { retryDepositRequestEmails } from "@/lib/application-deposit";
 import { flushChargeNotices } from "@/lib/charge-notices";
 import { runMailboxHealthCheck } from "@/lib/mailbox-health";
 import { runListingsBot } from "@/lib/listings-bot/run";
+import { runMoveOutNotices } from "@/lib/move-out-notice";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -131,6 +134,11 @@ export async function GET(req: NextRequest) {
     error: e instanceof Error ? e.message : "mailbox health check failed",
   }));
 
+  // Day-before move-out notice (text + email) to tenants leaving tomorrow.
+  const moveOutNotices = await runMoveOutNotices(supabase).catch((e) => ({
+    error: e instanceof Error ? e.message : "move-out notices failed",
+  }));
+
   // Listings bot (Telegram group): normally driven by pg_cron within minutes
   // of a change. This daily pass also catches rooms that entered or left
   // inventory only because the date rolled over. Never throws.
@@ -149,5 +157,6 @@ export async function GET(req: NextRequest) {
     lateFees,
     agreementDedupe,
     mailboxHealth,
+    moveOutNotices,
   });
 }
