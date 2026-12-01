@@ -1,0 +1,220 @@
+import { describe, expect, it } from "vitest";
+import {
+  deriveKpis,
+  easternDay,
+  handoffPhones,
+  mentionsPhone,
+  type ActivityMessage,
+  type ActivityThread,
+} from "./sales-kpi-derive";
+
+const PHONES = ["2015550100"];
+const NOW = new Date("2026-12-05T17:00:00Z");
+
+function thread(id: string, overrides: Partial<ActivityThread> = {}): ActivityThread {
+  return {
+    id,
+    account_key: "sample",
+    account_name: "Sample",
+    platform: "ExampleListings",
+    agent: "bot",
+    lead: `Lead ${id}`,
+    address: "Sample St",
+    ad_ref: null,
+    unit: null,
+    unit_style: null,
+    rejected_at: null,
+    ...overrides,
+  };
+}
+
+const msg = (thread_id: string, direction: "in" | "out", sent_at: string, body = "hi", is_auto = false): ActivityMessage => ({
+  thread_id,
+  direction,
+  sent_at,
+  body,
+  is_auto,
+});
+
+const derive = (threads: ActivityThread[], messages: ActivityMessage[]) =>
+  deriveKpis(threads, messages, { now: NOW, phones: PHONES });
+
+describe("helpers", () => {
+  it("dates a moment in Eastern time", () => {
+    // 03:30 UTC is still the evening before in New York.
+    expect(easternDay(Date.parse("2026-12-02T03:30:00Z"))).toBe("2026-12-01");
+    expect(easternDay(Date.parse("2026-12-02T05:30:00Z"))).toBe("2026-12-02");
+  });
+
+  it("reads handoff numbers and finds them however they are written", () => {
+    expect(handoffPhones("+1 (201) 555-0100, 201.555.0111")).toEqual(["2015550100", "2015550111"]);
+    expect(handoffPhones(undefined)).toEqual([]);
+    expect(mentionsPhone("Call Vinny at (201) 555-0100 please", PHONES)).toBe(true);
+    expect(mentionsPhone("his number is 201 555 0100", PHONES)).toBe(true);
+    expect(mentionsPhone("+1-201-555-0100", PHONES)).toBe(true);
+    expect(mentionsPhone("call 201 555 0199", PHONES)).toBe(false);
+    expect(mentionsPhone("call (201) 555-0100", [])).toBe(false);
+  });
+});
+
+describe("deriveKpis", () => {
+  it("counts a lead once, on the Eastern day of the renter's first message", () => {
+    const { days } = derive(
+      [thread("a")],
+      [
+        msg("a", "in", "2026-12-02T03:30:00Z"),
+        msg("a", "in", "2026-12-03T15:00:00Z"),
+      ],
+    );
+    expect(days.map((d) => [d.day, d.leads])).toEqual([["2026-12-01", 1]]);
+  });
+
+  it("ignores threads with no renter message and threads from before measurement began", () => {
+    const { days, streams } = derive(
+      [thread("ours"), thread("old")],
+      [msg("ours", "out", "2026-12-01T15:00:00Z"), msg("old", "in", "2026-11-20T15:00:00Z")],
+    );
+    expect(days.reduce((n, d) => n + d.leads, 0)).toBe(0);
+    expect(streams[0].waiting_on_us).toEqual([]);
+  });
+
+  it("times the first reply and skips the automatic one", () => {
+    const { days } = derive(
+      [thread("a"), thread("b")],
+      [
+        msg("a", "in", "2026-12-01T15:00:00Z"),
+        msg("a", "out", "2026-12-01T15:00:05Z", "Thanks, we'll be in touch", true),
+        msg("a", "out", "2026-12-01T17:00:00Z"),
+        // Never answered: left out of the average.
+        msg("b", "in", "2026-12-01T16:00:00Z"),
+        msg("b", "out", "2026-12-01T16:00:05Z", "auto", true),
+      ],
+    );
+    expect(days[0]).toMatchObject({ leads: 2, first_reply_hours: 2, replies_sent: 1, never_answered: 1 });
+  });
+
+  it("counts a date-only message on its day but leaves it out of reply timing", () => {
+    const { days } = derive(
+      [thread("a"), thread("b")],
+      [
+        { ...msg("a", "in", "2026-12-01T17:00:00Z"), time_approx: true },
+        msg("a", "out", "2026-12-01T17:00:01Z"),
+        msg("b", "in", "2026-12-01T15:00:00Z"),
+        msg("b", "out", "2026-12-01T18:00:00Z"),
+      ],
+    );
+    expect(days[0]).toMatchObject({ leads: 2, first_reply_hours: 3, replies_sent: 2, never_answered: 0 });
+  });
+
+  it("counts replies on the day they were sent, even with no new lead that day", () => {
+    const { days } = derive(
+      [thread("a")],
+      [
+        msg("a", "in", "2026-12-01T15:00:00Z"),
+        msg("a", "out", "2026-12-01T16:00:00Z"),
+        msg("a", "in", "2026-12-03T15:00:00Z"),
+        msg("a", "out", "2026-12-03T16:00:00Z"),
+        msg("a", "out", "2026-12-03T16:05:00Z"),
+      ],
+    );
+    expect(days.map((d) => [d.day, d.leads, d.replies_sent])).toEqual([
+      ["2026-12-01", 1, 1],
+      ["2026-12-03", 0, 2],
+    ]);
+  });
+
+  it("books a handoff to the day the lead arrived", () => {
+    const { days } = derive(
+      [thread("a")],
+      [
+        msg("a", "in", "2026-12-01T15:00:00Z"),
+        msg("a", "out", "2026-12-03T15:00:00Z", "Text Vinny on 201-555-0100"),
+      ],
+    );
+    expect(days.find((d) => d.day === "2026-12-01")).toMatchObject({ handoffs: 1 });
+    expect(days.find((d) => d.day === "2026-12-03")).toMatchObject({ leads: 0, handoffs: 0 });
+  });
+
+  it("does not count the renter quoting the number as a handoff", () => {
+    const { days } = derive([thread("a")], [msg("a", "in", "2026-12-01T15:00:00Z", "is 201-555-0100 the right number?")]);
+    expect(days[0].handoffs).toBe(0);
+  });
+
+  it("counts a follow-up only after a day of silence on our own message", () => {
+    const { days } = derive(
+      [thread("quick"), thread("chased"), thread("answered")],
+      [
+        msg("quick", "in", "2026-12-01T15:00:00Z"),
+        msg("quick", "out", "2026-12-01T16:00:00Z"),
+        msg("quick", "out", "2026-12-01T16:10:00Z"),
+        msg("chased", "in", "2026-12-01T15:00:00Z"),
+        msg("chased", "out", "2026-12-01T16:00:00Z"),
+        msg("chased", "out", "2026-12-02T18:00:00Z"),
+        // The renter wrote in between, so the second message is a reply.
+        msg("answered", "in", "2026-12-01T15:00:00Z"),
+        msg("answered", "out", "2026-12-01T16:00:00Z"),
+        msg("answered", "in", "2026-12-02T10:00:00Z"),
+        msg("answered", "out", "2026-12-02T18:00:00Z"),
+      ],
+    );
+    expect(days.find((d) => d.day === "2026-12-01")).toMatchObject({ leads: 3, followed_up: 1 });
+  });
+
+  it("sets rejected leads aside from never answered, followed up and waiting on us", () => {
+    const { days, streams } = derive(
+      [thread("r", { rejected_at: "2026-12-02T00:00:00Z" }), thread("w")],
+      [msg("r", "in", "2026-12-01T15:00:00Z"), msg("w", "in", "2026-12-01T15:00:00Z")],
+    );
+    expect(days[0]).toMatchObject({ leads: 2, rejected: 1, never_answered: 1 });
+    expect(streams[0].waiting_on_us).toHaveLength(1);
+    expect(streams[0].never_answered_leads).toHaveLength(1);
+  });
+
+  it("lists who is waiting on us, longest first, with the thread to open", () => {
+    const { streams } = derive(
+      [thread("old"), thread("new"), thread("done")],
+      [
+        msg("old", "in", "2026-12-01T17:00:00Z"),
+        msg("new", "in", "2026-12-04T17:00:00Z"),
+        msg("new", "out", "2026-12-04T18:00:00Z"),
+        msg("new", "in", "2026-12-05T05:00:00Z"),
+        msg("done", "in", "2026-12-02T17:00:00Z"),
+        msg("done", "out", "2026-12-02T18:00:00Z"),
+      ],
+    );
+    expect(streams[0].waiting_on_us).toEqual([
+      expect.objectContaining({ lead: "Lead old", days_waiting: 4, thread_id: "old" }),
+      expect.objectContaining({ lead: "Lead new", days_waiting: 0.5, thread_id: "new" }),
+    ]);
+  });
+
+  it("splits leads by address and unit, and keeps accounts apart", () => {
+    const { days } = derive(
+      [
+        thread("a", { unit: "Room 1" }),
+        thread("b", { unit: "Room 1" }),
+        thread("c", { address: "Other Ave" }),
+        thread("d", { address: null }),
+        thread("e", { account_key: "second", account_name: "Second" }),
+      ],
+      ["a", "b", "c", "d", "e"].map((id) => msg(id, "in", "2026-12-01T15:00:00Z")),
+    );
+    const first = days.find((d) => d.account_key === "sample")!;
+    expect(first.leads).toBe(4);
+    expect(first.leads_by_address).toEqual([
+      { address: "Sample St", unit: "Room 1", leads: 2, handoffs: 0, rejected: 0 },
+      { address: "Other Ave", leads: 1, handoffs: 0, rejected: 0 },
+    ]);
+    expect(days.find((d) => d.account_key === "second")!.leads).toBe(1);
+  });
+
+  it("gives the same numbers whatever order the activity arrives in", () => {
+    const threads = [thread("a"), thread("b")];
+    const messages = [
+      msg("a", "in", "2026-12-01T15:00:00Z"),
+      msg("a", "out", "2026-12-01T17:00:00Z", "201 555 0100"),
+      msg("b", "in", "2026-12-02T15:00:00Z"),
+    ];
+    expect(derive([...threads].reverse(), [...messages].reverse()).days).toEqual(derive(threads, messages).days);
+  });
+});

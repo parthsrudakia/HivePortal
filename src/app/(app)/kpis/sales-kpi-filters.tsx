@@ -5,11 +5,13 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   KPI_PARAMS,
+  KPI_SOURCES,
   OVERALL,
   RANGES,
   filtersToParams,
   sameFilters,
   type KpiFilters,
+  type KpiSource,
   type RangeKey,
 } from "@/lib/sales-kpis";
 import { saveSalesKpiDefaults } from "./actions";
@@ -29,12 +31,15 @@ export function SalesKpiFilters({
   accounts,
   platforms,
   agents,
+  showSource,
 }: {
   filters: KpiFilters;
   savedDefault: KpiFilters;
   accounts: { key: string; name: string }[];
   platforms: string[];
   agents: string[];
+  /** Offer the reported/computed switch (once raw activity has arrived). */
+  showSource: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -151,6 +156,21 @@ export function SalesKpiFilters({
           {agents.map((a) => (
             <option key={a} value={a}>
               {a}
+            </option>
+          ))}
+        </select>
+      )}
+
+      {showSource && (
+        <select
+          aria-label="Where the numbers come from"
+          value={filters.source}
+          onChange={(e) => set({ source: e.target.value as KpiSource })}
+          className={selectCls}
+        >
+          {KPI_SOURCES.map((k) => (
+            <option key={k.key} value={k.key}>
+              {k.label}
             </option>
           ))}
         </select>

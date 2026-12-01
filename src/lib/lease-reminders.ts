@@ -26,7 +26,7 @@ const MILESTONES = [
   { days: 45, column: "lease_end_reminded_at" },
   { days: 30, column: "lease_end_reminded_30_at" },
 ] as const;
-const REMINDER_TO = process.env.LEASE_REMINDER_TO || "vdutta1485@gmail.com";
+export const REMINDER_TO = process.env.LEASE_REMINDER_TO || "vdutta1485@gmail.com";
 
 function addDaysISO(iso: string, days: number): string {
   const d = new Date(iso + "T00:00:00");

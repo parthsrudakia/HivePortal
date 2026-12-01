@@ -1,0 +1,325 @@
+/**
+ * Sales KPIs derived from raw activity: the one rule set every account is
+ * measured by. The agents post conversations and messages
+ * (/api/sales-kpis/activity → sales_kpi_threads / sales_kpi_messages); this
+ * turns them into the same day rows and open lists the agents used to count
+ * themselves, so `aggregateByAccount` and the whole KPIs page work unchanged.
+ *
+ * Pure (no I/O, no model): the same activity always gives the same numbers,
+ * and changing a rule here recomputes all history on the next page load.
+ *
+ * The rules (they are the KPI dictionary, made exact):
+ *   lead            a thread, counted once on the Eastern date of the renter's
+ *                   first message; threads that began before KPI_START_DAY
+ *                   are not measured
+ *   first reply     our first non-automatic message after that, in hours
+ *                   (left out when either time is date-only, see time_approx)
+ *   replies sent    our non-automatic messages, on the day each was sent
+ *   handoff         one of our messages carries Vinny's phone number
+ *   rejected        the thread carries the "Rejected" label
+ *   followed up     we wrote again FOLLOW_UP_GAP_HOURS or more after our own
+ *                   previous message, with nothing from the renter in between
+ *   never answered  no non-automatic message from us at all
+ *   waiting on us   the renter wrote last
+ * Handoff, rejected, followed up and never answered belong to the day the
+ * lead arrived, so a lead from Monday handed over on Wednesday raises
+ * Monday's count. Rejected leads are left out of followed up, never answered
+ * and waiting on us.
+ */
+
+import {
+  KPI_START_DAY,
+  type AddressLeads,
+  type DayRow,
+  type NeverAnsweredLead,
+  type StreamRow,
+  type WaitingThread,
+} from "@/lib/sales-kpis";
+
+/** A second message from us this long after our last one is a follow-up, not a continuation. */
+export const FOLLOW_UP_GAP_HOURS = 24;
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+export type ActivityThread = {
+  id: string;
+  account_key: string;
+  account_name: string;
+  platform: string;
+  agent: string;
+  lead: string;
+  address: string | null;
+  ad_ref: string | null;
+  unit: string | null;
+  unit_style: string | null;
+  rejected_at: string | null;
+};
+
+export type ActivityMessage = {
+  thread_id: string;
+  direction: string;
+  sent_at: string;
+  body: string;
+  is_auto: boolean;
+  /** The site showed only the date; the clock time is a placeholder. */
+  time_approx?: boolean;
+};
+
+const etDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
+/** The Eastern calendar date (YYYY-MM-DD) of a moment. */
+export function easternDay(ms: number): string {
+  return etDay.format(new Date(ms));
+}
+
+const etStamp = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+/** A moment as Eastern wall-clock time ("2026-12-01T21:30:00"), so its date part is the Eastern day. */
+function easternStamp(ms: number): string {
+  return etStamp.format(new Date(ms)).replace(" ", "T");
+}
+
+/** Phone numbers as bare 10-digit strings ("+1 (201) 555-0100" → "2015550100"). */
+export function handoffPhones(raw: string | null | undefined): string[] {
+  return (raw ?? "")
+    .split(/[,;\n]/)
+    .map((p) => p.replace(/\D/g, ""))
+    .map((d) => (d.length === 11 && d.startsWith("1") ? d.slice(1) : d))
+    .filter((d) => d.length === 10);
+}
+
+/** Whether a message carries one of the phone numbers, however it is punctuated. */
+export function mentionsPhone(body: string, phones: string[]): boolean {
+  if (phones.length === 0) return false;
+  // Drop the separators people put inside a number, then look for the digits.
+  const digits = body.replace(/[\s().+\-–·]/g, "");
+  return phones.some((p) => digits.includes(p));
+}
+
+type Facts = {
+  thread: ActivityThread;
+  day: string;
+  firstInAt: number;
+  firstReplyAt: number | null;
+  /** Both ends of the first reply carry a real clock time. */
+  replyTimed: boolean;
+  handoff: boolean;
+  rejected: boolean;
+  followedUp: boolean;
+  /** Set when the renter wrote last. */
+  waitingSince: number | null;
+};
+
+function factsOf(thread: ActivityThread, msgs: ActivityMessage[], phones: string[]): Facts | null {
+  const sorted = msgs
+    .map((m) => ({ ...m, at: Date.parse(m.sent_at) }))
+    .filter((m) => Number.isFinite(m.at))
+    .sort((a, b) => a.at - b.at);
+  const firstIn = sorted.find((m) => m.direction === "in");
+  if (!firstIn) return null;
+  const day = easternDay(firstIn.at);
+  if (day < KPI_START_DAY) return null;
+
+  // Automatic replies are invisible to every rule below.
+  const real = sorted.filter((m) => m.direction === "in" || !m.is_auto);
+  const ours = real.filter((m) => m.direction === "out");
+  const firstReply = ours.find((m) => m.at >= firstIn.at) ?? null;
+
+  let followedUp = false;
+  for (let i = 1; i < real.length; i++) {
+    const prev = real[i - 1];
+    const cur = real[i];
+    if (prev.direction === "out" && cur.direction === "out" && cur.at - prev.at >= FOLLOW_UP_GAP_HOURS * HOUR) {
+      followedUp = true;
+      break;
+    }
+  }
+  const last = real.at(-1)!;
+  return {
+    thread,
+    day,
+    firstInAt: firstIn.at,
+    firstReplyAt: firstReply?.at ?? null,
+    replyTimed: !firstIn.time_approx && !!firstReply && !firstReply.time_approx,
+    handoff: ours.some((m) => mentionsPhone(m.body, phones)),
+    rejected: thread.rejected_at !== null,
+    followedUp,
+    waitingSince: last.direction === "in" ? last.at : null,
+  };
+}
+
+const streamKey = (r: { account_key: string; platform: string; agent: string }) =>
+  `${r.account_key}\u0000${r.platform}\u0000${r.agent}`;
+
+export type DerivedStream = Pick<
+  StreamRow,
+  "account_key" | "account_name" | "platform" | "agent" | "waiting_on_us" | "never_answered_leads"
+>;
+
+/**
+ * Raw activity → day rows and open lists, one stream per account + platform +
+ * agent. `now` dates the waiting times; `phones` are the handoff numbers
+ * (see `handoffPhones`).
+ */
+export function deriveKpis(
+  threads: ActivityThread[],
+  messages: ActivityMessage[],
+  opts: { now: Date; phones: string[] },
+): { days: DayRow[]; streams: DerivedStream[] } {
+  const byThread = new Map<string, ActivityMessage[]>();
+  for (const m of messages) {
+    const list = byThread.get(m.thread_id);
+    if (list) list.push(m);
+    else byThread.set(m.thread_id, [m]);
+  }
+  const threadById = new Map(threads.map((t) => [t.id, t]));
+  const now = opts.now.getTime();
+
+  type Bucket = {
+    stream: Pick<DayRow, "account_key" | "account_name" | "platform" | "agent">;
+    day: string;
+    leads: number;
+    replyHours: number[];
+    replies: number;
+    handoffs: number;
+    followed: number;
+    never: number;
+    rejected: number;
+    addresses: Map<string, AddressLeads>;
+  };
+  const buckets = new Map<string, Bucket>();
+  const bucket = (t: ActivityThread, day: string) => {
+    const k = `${streamKey(t)}\u0000${day}`;
+    let b = buckets.get(k);
+    if (!b)
+      buckets.set(
+        k,
+        (b = {
+          stream: { account_key: t.account_key, account_name: t.account_name, platform: t.platform, agent: t.agent },
+          day,
+          leads: 0,
+          replyHours: [],
+          replies: 0,
+          handoffs: 0,
+          followed: 0,
+          never: 0,
+          rejected: 0,
+          addresses: new Map(),
+        }),
+      );
+    return b;
+  };
+
+  const streams = new Map<string, DerivedStream & { waiting: WaitingThread[]; never: NeverAnsweredLead[] }>();
+  const stream = (t: ActivityThread) => {
+    const k = streamKey(t);
+    let s = streams.get(k);
+    if (!s)
+      streams.set(
+        k,
+        (s = {
+          account_key: t.account_key,
+          account_name: t.account_name,
+          platform: t.platform,
+          agent: t.agent,
+          waiting_on_us: [],
+          never_answered_leads: [],
+          waiting: [],
+          never: [],
+        }),
+      );
+    return s;
+  };
+
+  for (const t of threads) {
+    const s = stream(t);
+    const f = factsOf(t, byThread.get(t.id) ?? [], opts.phones);
+    if (!f) continue;
+    const b = bucket(t, f.day);
+    const neverAnswered = f.firstReplyAt === null && !f.rejected;
+    b.leads++;
+    if (f.firstReplyAt !== null && f.replyTimed) b.replyHours.push((f.firstReplyAt - f.firstInAt) / HOUR);
+    if (f.handoff) b.handoffs++;
+    if (f.rejected) b.rejected++;
+    if (f.followedUp && !f.rejected) b.followed++;
+    if (neverAnswered) b.never++;
+
+    if (t.address) {
+      const k = `${t.address.toLowerCase()}\u0000${(t.unit ?? "").toLowerCase()}`;
+      let a = b.addresses.get(k);
+      if (!a)
+        b.addresses.set(
+          k,
+          (a = {
+            address: t.address,
+            ...(t.ad_ref ? { ad_ref: t.ad_ref } : {}),
+            ...(t.unit ? { unit: t.unit } : {}),
+            ...(t.unit_style ? { unit_style: t.unit_style } : {}),
+            leads: 0,
+            handoffs: 0,
+            rejected: 0,
+          }),
+        );
+      a.leads++;
+      if (f.handoff) a.handoffs = (a.handoffs ?? 0) + 1;
+      if (f.rejected) a.rejected = (a.rejected ?? 0) + 1;
+    }
+
+    const ad = { ...(t.address ? { address: t.address } : {}), ...(t.ad_ref ? { ad_ref: t.ad_ref } : {}) };
+    if (f.waitingSince !== null && !f.rejected)
+      s.waiting.push({
+        lead: t.lead,
+        days_waiting: Math.max(0, Math.round(((now - f.waitingSince) / DAY) * 10) / 10),
+        ...ad,
+        last_message_at: easternStamp(f.waitingSince),
+        thread_id: t.id,
+      });
+    if (neverAnswered)
+      s.never.push({ lead: t.lead, ...ad, received_at: easternStamp(f.firstInAt), thread_id: t.id });
+  }
+
+  // Replies count on the day they were sent, whichever day the lead arrived.
+  for (const m of messages) {
+    if (m.direction !== "out" || m.is_auto) continue;
+    const t = threadById.get(m.thread_id);
+    const at = Date.parse(m.sent_at);
+    if (!t || !Number.isFinite(at)) continue;
+    const day = easternDay(at);
+    if (day < KPI_START_DAY) continue;
+    bucket(t, day).replies++;
+  }
+
+  const days: DayRow[] = [...buckets.values()]
+    .map((b) => ({
+      ...b.stream,
+      day: b.day,
+      leads: b.leads,
+      first_reply_hours:
+        b.replyHours.length > 0
+          ? Math.round((b.replyHours.reduce((x, y) => x + y, 0) / b.replyHours.length) * 100) / 100
+          : null,
+      replies_sent: b.replies,
+      handoffs: b.handoffs,
+      followed_up: b.followed,
+      never_answered: b.never,
+      rejected: b.rejected,
+      leads_by_address: [...b.addresses.values()],
+    }))
+    .sort((a, b) => a.day.localeCompare(b.day) || a.account_key.localeCompare(b.account_key));
+
+  return {
+    days,
+    streams: [...streams.values()].map(({ waiting, never, ...s }) => ({
+      ...s,
+      waiting_on_us: waiting.sort((a, b) => b.days_waiting - a.days_waiting),
+      never_answered_leads: never.sort((a, b) => (a.received_at ?? "").localeCompare(b.received_at ?? "")),
+    })),
+  };
+}

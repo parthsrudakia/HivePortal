@@ -135,6 +135,109 @@ export function SalesKpisApiDocs() {
         </p>
       </Section>
 
+      <Section title="POST /api/sales-kpis/activity">
+        <p>
+          The raw feed: send what happened on the listing site and nothing you
+          counted yourself. The portal works out every KPI from it with one
+          rule set, so every account is measured the same way. One account per
+          call, same key and same <Code>account_name</Code> rule as above.
+        </p>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-ink">
+          <li>
+            <strong>Each run:</strong> call <Code>GET</Code> below, then send
+            every conversation that has a message, or a label change, after the{" "}
+            <Code>last_message_at</Code> it returns. An account that isn&apos;t
+            listed has nothing stored: send every conversation.
+          </li>
+          <li>
+            Sending a conversation or a message again changes nothing, so when
+            in doubt send more. Send a conversation with all its messages, or
+            only its new ones; messages are only ever added.
+          </li>
+          <li>
+            A conversation&apos;s header (<Code>lead</Code>,{" "}
+            <Code>address</Code>, <Code>rejected</Code>, …) is replaced by the
+            latest send, so always send it in full.
+          </li>
+        </ul>
+        <CodeBlock>{`curl -X POST https://your-portal-domain/api/sales-kpis/activity \\
+  -H "Authorization: Bearer $SALES_KPIS_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "account_name": "Sample Agent",
+    "agent": "grok",
+    "platform": "ExampleListings",
+    "threads": [
+      {
+        "thread_id": "conv-1001",
+        "lead": "Jordan Sample",
+        "address": "Sample St",
+        "ad_ref": "100000001",
+        "unit_style": "Private room",
+        "rejected": false,
+        "messages": [
+          { "id": "m1", "direction": "in",  "sent_at": "2026-01-05T10:00:00-05:00", "text": "Is the room still available?" },
+          { "id": "m2", "direction": "out", "sent_at": "2026-01-05T10:00:04-05:00", "text": "Thanks for your message.", "auto": true },
+          { "id": "m3", "direction": "out", "sent_at": "2026-01-05T12:00:00-05:00", "text": "Yes. Please text 555-0100 to book a viewing." }
+        ]
+      }
+    ]
+  }'`}</CodeBlock>
+        <ParamTable
+          header={["Field", "Meaning", ""]}
+          rows={[
+            ["account_name", "required — the account, same name every time; max 100 chars", ""],
+            ["agent", "required — which agent is sending, e.g. grok; max 60 chars", ""],
+            ["platform", "optional — where the leads came in, max 60 chars", ""],
+            ["threads[].thread_id", "required — the site's own conversation id, or the conversation's URL; must stay the same for the life of the conversation; each once per call", ""],
+            ["threads[].lead", "required — the renter's name as the site shows it", ""],
+            ["threads[].lead_id", "the site's own id for the renter, or their profile URL: the same value on every conversation that person starts", ""],
+            ["threads[].address", "the street address shown on the ad the renter wrote about", ""],
+            ["threads[].ad_ref", "the listing site's ad number (or the ad's URL)", ""],
+            ["threads[].unit / unit_style", "the exact unit or room, and the kind of unit, when known", ""],
+            ["threads[].rejected", "true while the conversation carries the team's Rejected label; false or left out otherwise", ""],
+            ["threads[].rejected_at", "optional ISO timestamp of when it was labelled", ""],
+            ["threads[].messages[].id", "the site's message id. Leave it out if the site has none: the portal then tells messages apart by direction, time and text", ""],
+            ["threads[].messages[].direction", "required — \"in\" when the renter wrote, \"out\" when we wrote", ""],
+            ["threads[].messages[].sent_at", "required — ISO timestamp with an offset, e.g. 2026-01-05T10:00:00-05:00", ""],
+            ["threads[].messages[].text", "required — the message exactly as sent", ""],
+            ["threads[].messages[].approx_time", "true when the site showed only the date. Put the date in sent_at with 12:00:00 Eastern, adding one second per message to keep their order; the message counts on its day but not in first-reply timing", ""],
+            ["threads[].messages[].auto", "true for the site's automatic reply; it never counts as a reply from us", ""],
+            ["listings", "same as on POST /api/sales-kpis: every ad the account runs or ran", ""],
+          ]}
+        />
+        <ul className="list-disc space-y-1 pl-5 text-sm text-ink">
+          <li>
+            Send at least one of <Code>threads</Code> or <Code>listings</Code>.
+            Up to 1000 conversations and 2000 messages per conversation in one
+            call; split a larger backlog across calls. Unknown fields are
+            rejected and nothing is saved.
+          </li>
+          <li>
+            Do not send counts, rates or daily totals here. A handoff is
+            detected from our own message carrying the handoff phone number, so
+            send message text unedited.
+          </li>
+        </ul>
+        <p>
+          Response:{" "}
+          <Code>{`{ "account_name", "platform", "agent", "saved_threads", "saved_messages", "listings_saved" }`}</Code>
+          . A <Code>400</Code> lists the offending fields in{" "}
+          <Code>issues</Code>.
+        </p>
+      </Section>
+
+      <Section title="GET /api/sales-kpis/activity">
+        <p>
+          Every account on file as <Code>{`{ "accounts": [ … ] }`}</Code>, each
+          with <Code>account_name</Code>, <Code>platform</Code>,{" "}
+          <Code>agent</Code>, <Code>threads</Code> (conversations stored),{" "}
+          <Code>last_message_at</Code> (time of the newest message stored;{" "}
+          <Code>null</Code> when none) and <Code>last_received_at</Code>.{" "}
+          <Code>?account=</Code> narrows to one account name.
+        </p>
+      </Section>
+
       <Section title="GET /api/sales-kpis">
         <p>
           Every account on file as <Code>{`{ "accounts": [ … ] }`}</Code>, each

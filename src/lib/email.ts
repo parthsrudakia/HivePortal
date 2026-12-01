@@ -1336,3 +1336,54 @@ export async function sendMoveOutNoticeGmail(
   });
   return result;
 }
+
+// ----------------------------------------------------------------------------
+// Sales KPIs: internal heads-up that an account's agent has stopped sending
+// data (see sales-kpi-watch.ts). Not sent to tenants.
+// ----------------------------------------------------------------------------
+
+export type QuietKpiAccount = {
+  accountName: string;
+  agent: string;
+  /** Hours since anything arrived from the account. */
+  hoursQuiet: number;
+  /** When the last data arrived, already formatted for reading. */
+  lastSeen: string;
+};
+
+export async function sendSalesKpiQuietAlert(
+  to: string,
+  accounts: QuietKpiAccount[],
+): Promise<SendResult> {
+  const names = accounts.map((a) => a.accountName).join(", ");
+  const subject = `Sales KPIs: no data from ${names}`;
+  const line = (a: QuietKpiAccount) =>
+    `${a.accountName} (${a.agent}): nothing for ${Math.round(a.hoursQuiet)} hours, last data ${a.lastSeen} ET`;
+  const text = `The sales agent${accounts.length === 1 ? " for this account has" : "s for these accounts have"} stopped sending data to the portal:
+
+${accounts.map((a) => `  ${line(a)}`).join("\n")}
+
+The KPIs page will show a gap until the agent posts again. Check that its daily job is still running.`;
+  const html = `<div style="margin:0; padding:20px 12px; background:#f5f2ed; font-family:'DM Sans',Arial,Helvetica,sans-serif;">
+  <div style="max-width:480px; margin:0 auto; background:#fefdfb; border:1px solid #e8e3db; border-radius:16px; overflow:hidden;">
+    <div style="height:6px; background:#d4920b;"></div>
+    <div style="padding:24px 20px;">
+      <h1 style="margin:0 0 4px; font-size:22px; line-height:1.25; color:#1a1a18; font-weight:600;">Sales KPIs: no data</h1>
+      <p style="margin:0; font-size:15px; color:#8a8378;">The sales agent${accounts.length === 1 ? " has" : "s have"} stopped sending data to the portal.</p>
+      <div style="margin:20px 0; background:#f5f2ed; border-radius:12px; padding:16px 18px;">
+        ${accounts
+          .map(
+            (a) =>
+              `<p style="margin:0 0 10px; font-size:15px; color:#1a1a18; line-height:1.5;"><strong>${escapeHtml(a.accountName)}</strong> (${escapeHtml(a.agent)})<br><span style="color:#8a8378;">Nothing for ${Math.round(a.hoursQuiet)} hours &middot; last data ${escapeHtml(a.lastSeen)} ET</span></p>`,
+          )
+          .join("\n        ")}
+      </div>
+      <p style="margin:0; font-size:15px; color:#1a1a18; line-height:1.5;">The KPIs page will show a gap until the agent posts again. Check that its daily job is still running.</p>
+    </div>
+  </div>
+</div>`;
+  return sendViaResend(
+    { to, from: resendFrom(), replyTo: process.env.RESEND_REPLY_TO, subject, text, html },
+    { type: "sales_kpi_alert", context: names },
+  );
+}

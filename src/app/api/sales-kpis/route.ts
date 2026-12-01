@@ -87,6 +87,8 @@ export async function POST(req: Request) {
     {
       ...stream,
       last_received_at: now,
+      // The account is alive again: re-arm the quiet-account alert.
+      stale_alerted_at: null,
       ...(payload.open
         ? {
             waiting_on_us: [...(payload.open.waiting_on_us ?? [])].sort(

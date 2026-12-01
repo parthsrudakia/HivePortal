@@ -37,6 +37,8 @@ export const WaitingThreadSchema = z.object({
   address: text(200).optional(),
   ad_ref: adRef,
   last_message_at: z.string().max(40).optional(),
+  /** Set on lists the portal derives from raw activity: opens the conversation. */
+  thread_id: z.string().max(60).optional(),
 });
 
 export const NeverAnsweredLeadSchema = z.object({
@@ -44,6 +46,7 @@ export const NeverAnsweredLeadSchema = z.object({
   address: text(200).optional(),
   ad_ref: adRef,
   received_at: z.string().max(40).optional(),
+  thread_id: z.string().max(60).optional(),
 });
 
 /**
@@ -119,6 +122,66 @@ export const SalesKpiPayloadSchema = z
     { message: "each date may appear only once", path: ["days"] },
   );
 
+// Raw activity (POST /api/sales-kpis/activity): what happened on the listing
+// site, with no counting done by the agent. The portal derives the KPIs from
+// it in sales-kpi-derive.ts.
+
+export const ActivityMessageSchema = z
+  .object({
+    /** The site's own message id. Left out, the portal keys the message by direction + time + text. */
+    id: text(300).optional(),
+    /** "in" = the renter wrote, "out" = we wrote. */
+    direction: z.enum(["in", "out"]),
+    sent_at: z.iso.datetime({ offset: true }),
+    text: z.string().max(20000),
+    /** The site's automatic reply; never counted as a reply from us. */
+    auto: z.boolean().optional(),
+    /**
+     * The site showed only the date, so the clock time in `sent_at` is a
+     * placeholder. The message counts on its day but not in first-reply timing.
+     */
+    approx_time: z.boolean().optional(),
+  })
+  .strict();
+
+export const ActivityThreadSchema = z
+  .object({
+    /** The site's conversation id (or the conversation's URL): stable for the life of the thread. */
+    thread_id: text(300),
+    lead: text(120),
+    /** The site's own id for the renter (or their profile URL): the same person on every ad. */
+    lead_id: text(300).optional(),
+    address: text(200).optional(),
+    ad_ref: adRef,
+    unit: text(60).optional(),
+    unit_style: text(60).optional(),
+    /** Whether the thread carries the team's "Rejected" label right now. */
+    rejected: z.boolean().optional(),
+    rejected_at: z.iso.datetime({ offset: true }).optional(),
+    messages: z.array(ActivityMessageSchema).max(2000),
+  })
+  .strict();
+
+export const SalesActivityPayloadSchema = z
+  .object({
+    account_name: text(100),
+    agent: text(60),
+    platform: text(60).optional(),
+    threads: z.array(ActivityThreadSchema).max(1000).optional(),
+    listings: z.array(ListingSchema).max(500).optional(),
+  })
+  .strict()
+  .refine((p) => (p.threads?.length ?? 0) > 0 || p.listings, {
+    message: "send at least one of threads or listings",
+    path: ["threads"],
+  })
+  .refine(
+    (p) => new Set((p.threads ?? []).map((t) => t.thread_id)).size === (p.threads ?? []).length,
+    { message: "each thread_id may appear only once", path: ["threads"] },
+  );
+
+export type SalesActivityPayload = z.infer<typeof SalesActivityPayloadSchema>;
+
 /**
  * Measurement starts here: the team dropped all earlier history and counts
  * leads from this day on. The API refuses days before it.
@@ -141,7 +204,7 @@ const r2 = (n: number | undefined) =>
   n === undefined ? null : Math.round(n * 100) / 100;
 
 /** The stream identity shared by every row a payload writes. */
-export function streamOf(p: SalesKpiPayload) {
+export function streamOf(p: Pick<SalesKpiPayload, "account_name" | "platform" | "agent">) {
   return {
     account_key: accountKey(p.account_name),
     account_name: p.account_name.trim().replace(/\s+/g, " "),
@@ -189,7 +252,21 @@ export type RangeKey = (typeof RANGES)[number]["key"];
 export const OVERALL = "_overall";
 export const OVERALL_NAME = "All accounts";
 
+/**
+ * Where the numbers come from: "reported" = the daily totals each agent
+ * counted itself, "computed" = derived by the portal from raw activity. Both
+ * run side by side until the computed numbers are trusted; flip the default
+ * here to switch the page over.
+ */
+export const KPI_SOURCES = [
+  { key: "reported", label: "Reported by agents" },
+  { key: "computed", label: "Computed by portal" },
+] as const;
+export type KpiSource = (typeof KPI_SOURCES)[number]["key"];
+export const KPI_DEFAULT_SOURCE: KpiSource = "reported";
+
 export const KpiFiltersSchema = z.object({
+  source: z.enum(["reported", "computed"]).default(KPI_DEFAULT_SOURCE),
   account: z.string().max(100).default("all"),
   platform: z.string().max(60).default("all"),
   agent: z.string().max(60).default("all"),
@@ -200,6 +277,7 @@ export const KpiFiltersSchema = z.object({
 export type KpiFilters = z.infer<typeof KpiFiltersSchema>;
 
 export const BUILTIN_FILTERS: KpiFilters = {
+  source: KPI_DEFAULT_SOURCE,
   account: "all",
   platform: "all",
   agent: "all",
@@ -208,6 +286,7 @@ export const BUILTIN_FILTERS: KpiFilters = {
 
 /** URL params the KPI panel owns (prefixed so they never clash with the table's). */
 export const KPI_PARAMS = {
+  source: "k_src",
   account: "k_acct",
   platform: "k_plat",
   agent: "k_agent",
@@ -229,13 +308,14 @@ export function normalizeFilters(raw: unknown): KpiFilters {
   const p = KpiFiltersSchema.safeParse(raw ?? {});
   if (!p.success) return { ...BUILTIN_FILTERS };
   const f = p.data;
-  if (f.range !== "custom") return { account: f.account, platform: f.platform, agent: f.agent, range: f.range };
+  if (f.range !== "custom") return { source: f.source, account: f.account, platform: f.platform, agent: f.agent, range: f.range };
   if (f.from && f.to && f.from > f.to) [f.from, f.to] = [f.to, f.from];
   return f;
 }
 
 export function filtersFromParams(params: Params): KpiFilters {
   return normalizeFilters({
+    source: first(params[KPI_PARAMS.source]) || undefined,
     account: first(params[KPI_PARAMS.account]) || undefined,
     platform: first(params[KPI_PARAMS.platform]) || undefined,
     agent: first(params[KPI_PARAMS.agent]) || undefined,
@@ -248,6 +328,7 @@ export function filtersFromParams(params: Params): KpiFilters {
 /** Filters → URL params (every key set, so the URL alone reproduces the view). */
 export function filtersToParams(f: KpiFilters): Record<string, string> {
   const out: Record<string, string> = {
+    [KPI_PARAMS.source]: f.source,
     [KPI_PARAMS.account]: f.account,
     [KPI_PARAMS.platform]: f.platform,
     [KPI_PARAMS.agent]: f.agent,
@@ -928,7 +1009,7 @@ export const KPI_DICTIONARY = [
       {
         name: "Total leads received",
         meaning:
-          "New renters who wrote to the account. Each person counts once, on the day of their first message.",
+          "New conversations started by renters. Each conversation counts once, on the day of the renter's first message, so one renter who writes about three ads counts as three leads.",
       },
       {
         name: "Time to first reply (hours)",

@@ -29,7 +29,7 @@ export default async function KpisPage({ searchParams }: PageProps) {
           Sales <span className="font-display text-accent-text">KPIs</span>
         </h1>
         <p className="mt-1 text-sm text-muted">
-          How each account and each day is handling leads, as reported by the sales agents.
+          How each account and each day is handling leads.
         </p>
       </header>
 

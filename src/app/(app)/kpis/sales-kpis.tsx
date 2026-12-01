@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { getSessionUser } from "@/lib/session";
 import { todayISO } from "@/lib/date";
@@ -24,10 +25,14 @@ import {
   weekdayAverages,
   weekdayIndex,
   type AccountKpis,
+  type DailyPoint,
   type DayRow,
+  type StreamRow,
   type PriceTrend,
   type UnitDemand,
 } from "@/lib/sales-kpis";
+import { loadActivity } from "@/lib/sales-kpi-activity";
+import { deriveKpis, handoffPhones } from "@/lib/sales-kpi-derive";
 import { SalesKpiFilters } from "./sales-kpi-filters";
 import { SalesKpiChart } from "./sales-kpi-chart";
 import { KpiTabs } from "./kpi-tabs";
@@ -283,6 +288,83 @@ function DayTable({ a }: { a: AccountKpis }) {
   );
 }
 
+// ---------------------------------------------------------------- reported vs computed
+
+/** One account's days as counted by its agent and as derived by the portal. */
+type Compare = { reported: DailyPoint[]; computed: DailyPoint[] };
+
+const COMPARED = [
+  { key: "leads", label: "Leads" },
+  { key: "replies", label: "Replies" },
+  { key: "handoffs", label: "Handed over" },
+  { key: "rejected", label: "Rejected" },
+  { key: "neverAnswered", label: "Never answered" },
+] as const;
+
+/**
+ * Day by day, the agent's own count beside the portal's count from raw
+ * activity. A cell that differs is marked; a day only one side has shows a
+ * dash for the other.
+ */
+function CompareTable({ c }: { c: Compare }) {
+  const rep = new Map(c.reported.map((d) => [d.day, d]));
+  const com = new Map(c.computed.map((d) => [d.day, d]));
+  const days = [...new Set([...rep.keys(), ...com.keys()])].sort().reverse();
+  if (days.length === 0) return <p className="text-sm text-muted">No days in this range.</p>;
+  const differing = days.filter((day) =>
+    COMPARED.some((k) => (rep.get(day)?.[k.key] ?? null) !== (com.get(day)?.[k.key] ?? null)),
+  ).length;
+  const cell = "px-2 py-1 text-right tabular-nums";
+  return (
+    <>
+      <p className="text-sm text-muted">
+        Each cell shows the agent&apos;s own count, then the portal&apos;s count from raw activity.{" "}
+        {differing === 0 ? (
+          <span className="font-medium text-green-800">Every day matches.</span>
+        ) : (
+          <span className="font-medium text-red-800">
+            {differing} of {days.length} day{days.length === 1 ? "" : "s"} differ.
+          </span>
+        )}
+      </p>
+      <div className="mt-3 max-h-80 overflow-auto">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead className="sticky top-0 bg-white text-[11px] uppercase tracking-wide text-muted">
+            <tr>
+              <th className="px-2 py-1 text-left font-medium">Day</th>
+              {COMPARED.map((k) => (
+                <th key={k.key} className={`${cell} font-medium`}>
+                  {k.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {days.map((day) => (
+              <tr key={day} className="border-t border-stone/30">
+                <td className="whitespace-nowrap px-2 py-1 text-ink">{fmtDayLong(day)}</td>
+                {COMPARED.map((k) => {
+                  const r = rep.get(day)?.[k.key] ?? null;
+                  const p = com.get(day)?.[k.key] ?? null;
+                  const same = r === p;
+                  return (
+                    <td key={k.key} className={cell}>
+                      <span className={same ? "text-ink" : "rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-800"}>
+                        {fmtNum(r)} <span className={same ? "text-muted" : ""}>/</span> {fmtNum(p)}
+                        <span className="sr-only">{same ? " (match)" : " (differs)"}</span>
+                      </span>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- demand per unit
 
 type Trend = PriceTrend & { account: string };
@@ -457,12 +539,15 @@ function AccountCard({
   bounds,
   trends,
   buildingOf,
+  compare,
 }: {
   a: AccountKpis;
   prev: AccountKpis | undefined;
   bounds: Bounds;
   trends: Trend[];
   buildingOf: BuildingOf;
+  /** Both sources' days, once the account has sent raw activity. */
+  compare?: Compare;
 }) {
   const overall = !!a.byAccount;
   // On the summary, say whose thread each row is.
@@ -586,7 +671,16 @@ function AccountCard({
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-semibold text-ink">
-                              {w.lead}
+                              {w.thread_id ? (
+                                <Link
+                                  href={`/kpis/thread/${w.thread_id}`}
+                                  className="underline decoration-stone underline-offset-2 hover:text-accent-text"
+                                >
+                                  {w.lead}
+                                </Link>
+                              ) : (
+                                w.lead
+                              )}
                               {who(w.account)}
                             </span>
                             <span className="block truncate text-sm text-muted">
@@ -625,6 +719,9 @@ function AccountCard({
                   </>
                 ),
             },
+            ...(compare
+              ? [{ key: "compare", label: "Reported vs computed", content: <CompareTable c={compare} /> }]
+              : []),
           ]}
         />
       </div>
@@ -676,7 +773,7 @@ export async function SalesKpis({ params }: { params: Params }) {
   // Every account on file feeds the filter options; the cards use the filtered subset.
   const { data: allStreams, error: streamError } = await supabase
     .from("sales_kpi_streams")
-    .select("account_key, account_name, platform, agent, waiting_on_us, never_answered_leads, listings, open_as_of, last_received_at")
+    .select("account_key, account_name, platform, agent, waiting_on_us, never_answered_leads, listings, open_as_of, last_received_at, activity_received_at")
     .order("account_key");
 
   const error = prefError?.message ?? streamError?.message;
@@ -703,7 +800,43 @@ export async function SalesKpis({ params }: { params: Params }) {
     (!oneAccount || s.account_key === filters.account) &&
     (filters.platform === "all" || s.platform === filters.platform) &&
     (filters.agent === "all" || s.agent === filters.agent);
-  const streams = allStreams.filter(matches).map((s) => resolveStreamRow(s, resolve));
+  const reportedStreams = allStreams.filter(matches).map((s) => resolveStreamRow(s, resolve));
+
+  // Raw activity → the same day rows and open lists, by the portal's own rules.
+  let activity: Awaited<ReturnType<typeof loadActivity>>;
+  try {
+    activity = await loadActivity(supabase);
+  } catch (e) {
+    return (
+      <Shell>
+        <Notice error>Couldn&apos;t load sales activity: {e instanceof Error ? e.message : "no data"}</Notice>
+      </Shell>
+    );
+  }
+  const hasActivity = activity.threads.length > 0;
+  const computedSource = filters.source === "computed";
+  const derived = deriveKpis(activity.threads, activity.messages, {
+    now: new Date(),
+    phones: handoffPhones(process.env.SALES_HANDOFF_PHONES || process.env.OPERATOR_PHONE),
+  });
+  const derivedDays = derived.days.filter(matches).map((d) => resolveDayRow(d, resolve));
+  const sameStream = (a: { account_key: string; platform: string; agent: string }, b: typeof a) =>
+    a.account_key === b.account_key && a.platform === b.platform && a.agent === b.agent;
+  // Listings stay as the agent sent them; the open lists come from the activity.
+  const computedStreams: StreamRow[] = allStreams.filter(matches).map((s) => {
+    const d = derived.streams.find((x) => sameStream(x, s));
+    return resolveStreamRow(
+      {
+        ...s,
+        waiting_on_us: d?.waiting_on_us ?? [],
+        never_answered_leads: d?.never_answered_leads ?? [],
+        open_as_of: s.activity_received_at,
+        last_received_at: s.activity_received_at ?? s.last_received_at,
+      },
+      resolve,
+    );
+  });
+  const streams = computedSource ? computedStreams : reportedStreams;
 
   // One read covers the range and the period before it (for the deltas).
   const loaded: DayRow[] = [];
@@ -726,8 +859,19 @@ export async function SalesKpis({ params }: { params: Params }) {
     loaded.push(...data.map((d) => resolveDayRow(d, resolve)));
     if (data.length < PAGE) break;
   }
-  const days = bounds.from ? loaded.filter((d) => d.day >= bounds.from!) : loaded;
-  const prevDays = prevBounds ? loaded.filter((d) => d.day <= prevBounds.to) : [];
+  // The same window cut for either source.
+  const inWindow = (rows: DayRow[]) =>
+    rows.filter((d) => (!bounds.from || d.day >= bounds.from) && (!bounds.to || d.day <= bounds.to));
+  const active = computedSource ? derivedDays : loaded;
+  const days = inWindow(active);
+  const prevDays = prevBounds
+    ? active.filter((d) => (!prevBounds.from || d.day >= prevBounds.from) && d.day <= prevBounds.to)
+    : [];
+  // Both sources side by side for the comparison tab.
+  const dailyBy = (rows: DayRow[]) =>
+    new Map(aggregateByAccount(inWindow(rows), [], bounds).map((a) => [a.accountKey, a.daily]));
+  const reportedDaily = hasActivity ? dailyBy(loaded) : null;
+  const computedDaily = hasActivity ? dailyBy(derivedDays) : null;
 
   const summary = filters.account === OVERALL;
   // Per-account cards always exist (the comparison table needs them); the
@@ -745,7 +889,8 @@ export async function SalesKpis({ params }: { params: Params }) {
   if (withChanges.length > 0) {
     const dates = withChanges.flatMap((x) => x.listings.flatMap((l) => l.price_changes!.map((c) => c.date))).sort();
     const trendDays: (Pick<DayRow, "account_key" | "platform" | "agent" | "day" | "leads_by_address">)[] = [];
-    for (let from = 0; ; from += PAGE) {
+    if (computedSource) trendDays.push(...derivedDays);
+    for (let from = 0; !computedSource; from += PAGE) {
       const { data, error: trendError } = await supabase
         .from("sales_kpi_days")
         .select("account_key, platform, agent, day, leads_by_address")
@@ -800,6 +945,7 @@ export async function SalesKpis({ params }: { params: Params }) {
             accounts={accountOptions}
             platforms={[...new Set(allStreams.map((s) => s.platform))].sort()}
             agents={[...new Set(allStreams.map((s) => s.agent))].sort()}
+            showSource={hasActivity || computedSource}
           />
           <p className="mt-2 text-xs text-muted">
             Showing <span className="font-medium text-ink">{rangeLabel}</span>
@@ -809,7 +955,16 @@ export async function SalesKpis({ params }: { params: Params }) {
                 ({bounds.from === bounds.to ? fmtDayYear(bounds.from) : `${fmtDay(bounds.from)} – ${fmtDayYear(bounds.to)}`})
               </>
             )}
+            {" · "}
+            {computedSource
+              ? "computed by the portal from the conversations the agents send"
+              : "as counted and reported by the sales agents"}
           </p>
+          {computedSource && !hasActivity && (
+            <p className="mt-2 text-xs text-red-800">
+              No raw activity has arrived yet — the agents post it to <code>/api/sales-kpis/activity</code>.
+            </p>
+          )}
           </div>
           {cards.length === 0 ? (
             <div className="mt-4">
@@ -829,6 +984,14 @@ export async function SalesKpis({ params }: { params: Params }) {
                     bounds={bounds}
                     trends={trendsByAccount.get(a.accountKey) ?? []}
                     buildingOf={buildingOf}
+                    compare={
+                      reportedDaily && computedDaily
+                        ? {
+                            reported: reportedDaily.get(a.accountKey) ?? [],
+                            computed: computedDaily.get(a.accountKey) ?? [],
+                          }
+                        : undefined
+                    }
                   />
                 ))}
             </div>
