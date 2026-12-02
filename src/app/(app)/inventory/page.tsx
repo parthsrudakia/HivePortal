@@ -629,13 +629,13 @@ function InventoryRow({
     <tr
       // Solid (not translucent) backgrounds: the frozen left cells inherit
       // this color and must fully cover columns scrolling under them.
+      // Only plain rows get the hover wash: a row tinted for a listing action
+      // keeps its color under the cursor.
       className={`h-12 divide-x divide-stone/30 border-t border-stone/30 ${
         room.listing_action === "no_action"
-          ? striped
-            ? "bg-stripe"
-            : "bg-white"
+          ? `${striped ? "bg-stripe" : "bg-white"} hover:bg-stripe`
           : ACTION_TINT[room.listing_action]
-      } hover:bg-stripe`}
+      }`}
     >
       <td className="sticky left-0 z-[1] border-r border-stone/40 bg-inherit px-0 py-2.5 align-middle">
         <span
