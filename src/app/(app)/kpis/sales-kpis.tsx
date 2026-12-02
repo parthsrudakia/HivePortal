@@ -815,10 +815,9 @@ export async function SalesKpis({ params }: { params: Params }) {
   }
   const hasActivity = activity.threads.length > 0;
   const computedSource = filters.source === "computed";
-  const derived = deriveKpis(activity.threads, activity.messages, {
-    now: new Date(),
-    phones: handoffPhones(process.env.SALES_HANDOFF_PHONES || process.env.OPERATOR_PHONE),
-  });
+  // No fallback number: a handoff counted against the wrong phone would look real.
+  const phones = handoffPhones(process.env.SALES_HANDOFF_PHONES);
+  const derived = deriveKpis(activity.threads, activity.messages, { now: new Date(), phones });
   const derivedDays = derived.days.filter(matches).map((d) => resolveDayRow(d, resolve));
   const sameStream = (a: { account_key: string; platform: string; agent: string }, b: typeof a) =>
     a.account_key === b.account_key && a.platform === b.platform && a.agent === b.agent;
@@ -960,6 +959,12 @@ export async function SalesKpis({ params }: { params: Params }) {
               ? "computed by the portal from the conversations the agents send"
               : "as counted and reported by the sales agents"}
           </p>
+          {computedSource && phones.length === 0 && (
+            <p className="mt-2 text-xs text-red-800">
+              Handoffs can&apos;t be counted: the handoff phone number (<code>SALES_HANDOFF_PHONES</code>) isn&apos;t
+              set, so every handoff figure below reads 0.
+            </p>
+          )}
           {computedSource && !hasActivity && (
             <p className="mt-2 text-xs text-red-800">
               No raw activity has arrived yet — the agents post it to <code>/api/sales-kpis/activity</code>.

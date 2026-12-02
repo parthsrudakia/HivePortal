@@ -95,11 +95,53 @@ export function handoffPhones(raw: string | null | undefined): string[] {
     .filter((d) => d.length === 10);
 }
 
-/** Whether a message carries one of the phone numbers, however it is punctuated. */
+const DIGIT_WORDS: Record<string, string> = {
+  zero: "0",
+  oh: "0",
+  one: "1",
+  two: "2",
+  three: "3",
+  four: "4",
+  five: "5",
+  six: "6",
+  seven: "7",
+  eight: "8",
+  nine: "9",
+};
+const DIGIT_WORD = Object.keys(DIGIT_WORDS).join("|");
+const REPEATS: Record<string, number> = { double: 2, triple: 3 };
+
+/**
+ * Every digit in a message, in order, as one string. Covers the ways a phone
+ * number gets written: any punctuation or spacing between the digits,
+ * full-width and other Unicode digits, digits spelled as words ("nine one
+ * seven"), "oh"/"o" for zero, and "double two" / "triple two".
+ */
+export function digitsIn(body: string): string {
+  let text = body
+    // Full-width digits, keycap emoji and the like become plain digits.
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(new RegExp(`\\b(double|triple)[\\s-]+(${DIGIT_WORD}|\\d)\\b`, "g"), (_, n: string, d: string) =>
+      (DIGIT_WORDS[d] ?? d).repeat(REPEATS[n]),
+    )
+    .replace(new RegExp(`\\b(${DIGIT_WORD})\\b`, "g"), (w: string) => DIGIT_WORDS[w]);
+  // A lone letter "o" beside a digit is a zero ("9 o 2", "1 o o"); repeat so a run of them all turn.
+  for (let before = ""; before !== text; ) {
+    before = text;
+    text = text.replace(/(?<=\d[\s.-]*)\bo\b|\bo\b(?=[\s.-]*\d)/g, "0");
+  }
+  return text.replace(/\D/g, "");
+}
+
+/**
+ * Whether a message carries one of the phone numbers, however it is written
+ * (see `digitsIn`). The ten digits must appear together and in order, with
+ * or without a leading country code.
+ */
 export function mentionsPhone(body: string, phones: string[]): boolean {
   if (phones.length === 0) return false;
-  // Drop the separators people put inside a number, then look for the digits.
-  const digits = body.replace(/[\s().+\-–·]/g, "");
+  const digits = digitsIn(body);
   return phones.some((p) => digits.includes(p));
 }
 

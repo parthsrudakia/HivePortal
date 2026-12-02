@@ -53,6 +53,46 @@ describe("helpers", () => {
     expect(mentionsPhone("his number is 201 555 0100", PHONES)).toBe(true);
     expect(mentionsPhone("+1-201-555-0100", PHONES)).toBe(true);
     expect(mentionsPhone("call 201 555 0199", PHONES)).toBe(false);
+    for (const written of [
+      "2015550100",
+      "201-555-0100",
+      "201.555.0100",
+      "201 555 0100",
+      "(201)555-0100",
+      "(201) 555 - 0100",
+      "201/555/0100",
+      "201_555_0100",
+      "201–555–0100",
+      "201 · 555 · 0100",
+      "+12015550100",
+      "+1 201 555 0100",
+      "1-201-555-0100",
+      "001 201 555 0100",
+      "tel:+1-201-555-0100",
+      "2 0 1 5 5 5 0 1 0 0",
+      "2-0-1-5-5-5-0-1-0-0",
+      "201\u00a0555\u00a00100",
+      "201\n555\n0100",
+      "２０１５５５０１００",
+      "two zero one five five five zero one zero zero",
+      "Two Oh One, five five five, oh one oh oh",
+      "201 triple five 01 double zero",
+      "two-oh-one 555 0100",
+      "2 o 1 555 o 1 o o",
+      "201 five5five 0100".replace("five5five", "five 5 five"),
+      "area code 201, then 555, then 0100",
+    ])
+      expect(mentionsPhone(`Please text Vinny: ${written} to book a viewing`, PHONES), written).toBe(true);
+    // Near misses and ordinary sentences stay out.
+    for (const written of [
+      "201-555-0101",
+      "555-0100",
+      "201 555 010",
+      "0100 555 201",
+      "one of the two rooms is free, oh and it has a window",
+      "room 201 is $555 a week",
+    ])
+      expect(mentionsPhone(written, PHONES), written).toBe(false);
     expect(mentionsPhone("call (201) 555-0100", [])).toBe(false);
   });
 });
