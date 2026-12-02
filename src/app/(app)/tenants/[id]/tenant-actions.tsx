@@ -26,7 +26,7 @@ export function EndTenancyForm({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="rounded-full border border-stone bg-white px-4 py-2 text-sm font-medium text-ink shadow-sm transition hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+        className="rounded-full border border-stone bg-white px-3.5 py-1.5 text-sm font-medium text-ink shadow-sm transition hover:border-red-300 hover:bg-red-50 hover:text-red-700"
       >
         Move out
       </button>
@@ -89,7 +89,7 @@ export function ReactivateTenancyButton({
 }) {
   const className =
     variant === "primary"
-      ? "rounded-full border border-accent/40 bg-accent/10 px-4 py-2 text-sm font-medium text-accent-text shadow-sm transition hover:bg-accent/20"
+      ? "rounded-full border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-sm font-medium text-accent-text shadow-sm transition hover:bg-accent/20"
       : "text-xs uppercase tracking-wide text-muted hover:text-accent-text";
 
   return (

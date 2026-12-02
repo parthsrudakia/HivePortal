@@ -29,9 +29,9 @@ export function LeaseDownload({
           window.open(result.url, "_blank", "noopener,noreferrer");
         }
       }}
-      className="rounded-full border border-stone bg-white px-3 py-1 text-xs uppercase tracking-wide text-ink hover:bg-warm disabled:opacity-50"
+      className="rounded-full border border-stone bg-white px-3.5 py-1.5 text-sm font-medium text-ink shadow-sm transition hover:bg-warm disabled:opacity-50"
     >
-      {pending ? "Opening…" : unsigned ? "Lease PDF (unsigned) ↗" : "Lease PDF ↗"}
+      {pending ? "Opening…" : unsigned ? "View (unsigned) ↗" : "View ↗"}
     </button>
   );
 }

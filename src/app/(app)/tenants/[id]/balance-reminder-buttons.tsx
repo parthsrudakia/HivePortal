@@ -6,10 +6,10 @@ import { ConfirmModal } from "@/components/confirm-modal";
 import { sendBalanceReminders } from "../actions";
 
 const btn =
-  "rounded-full border border-stone bg-white px-3 py-1 text-xs uppercase tracking-wide text-ink hover:bg-warm disabled:opacity-50";
+  "rounded-full border border-stone bg-white px-3.5 py-1.5 text-sm font-medium text-ink shadow-sm transition hover:bg-warm disabled:opacity-50";
 
 /**
- * Balance reminder for this one tenant — the Rent Tracker's bulk reminder,
+ * Balance reminder for this one tenant (the caller labels the pair) — the Rent Tracker's bulk reminder,
  * narrowed to a single profile. Same wording and the same sender rules (New
  * York tenants from the personal Gmail, everyone else from the work account).
  */
@@ -48,7 +48,7 @@ export function BalanceReminderButtons({
             title={hasEmail ? undefined : "No email address on file"}
             className={btn}
           >
-            {busy === "email" ? "Sending…" : "Email balance reminder"}
+            {busy === "email" ? "Sending…" : "Email"}
           </button>
         }
         title="Email a balance reminder?"
@@ -65,7 +65,7 @@ export function BalanceReminderButtons({
             title={hasPhone ? undefined : "No phone number on file"}
             className={btn}
           >
-            {busy === "sms" ? "Sending…" : "Text balance reminder"}
+            {busy === "sms" ? "Sending…" : "Text"}
           </button>
         }
         title="Text a balance reminder?"

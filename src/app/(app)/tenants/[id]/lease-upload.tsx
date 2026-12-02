@@ -66,13 +66,13 @@ export function LeaseUpload({
         disabled={pending}
         aria-busy={pending}
         onClick={() => inputRef.current?.click()}
-        className="rounded-full border border-stone bg-white px-3 py-1 text-xs uppercase tracking-wide text-ink hover:bg-warm disabled:opacity-50"
+        className="rounded-full border border-stone bg-white px-3.5 py-1.5 text-sm font-medium text-ink shadow-sm transition hover:bg-warm disabled:opacity-50"
       >
         {pending
           ? "Uploading…"
           : hasLease
-            ? "Replace lease PDF"
-            : "Upload lease PDF"}
+            ? "Replace"
+            : "Upload"}
       </button>
     </>
   );

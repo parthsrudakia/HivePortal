@@ -77,7 +77,7 @@ export function TransferDialog({
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="rounded-full border border-stone bg-white px-4 py-2 text-sm font-medium text-ink shadow-sm transition hover:border-accent hover:text-accent-text"
+          className="rounded-full border border-stone bg-white px-3.5 py-1.5 text-sm font-medium text-ink shadow-sm transition hover:border-accent hover:text-accent-text"
         >
           Transfer room
         </button>

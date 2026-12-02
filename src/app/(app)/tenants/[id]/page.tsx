@@ -411,9 +411,9 @@ export default async function TenantDetailPage({
           </h2>
           {active ? (
             <>
-              <dl className="mt-4 grid grid-cols-3 gap-y-3 text-sm">
+              <dl className="mt-4 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
                 <dt className="text-muted">Unit</dt>
-                <dd className="col-span-2 text-ink">
+                <dd className="text-ink">
                   <Link
                     href={`/properties/${one(one(active.rooms)?.properties ?? null)?.id ?? ""}`}
                     className="hover:text-accent-text"
@@ -422,7 +422,7 @@ export default async function TenantDetailPage({
                   </Link>
                 </dd>
                 <dt className="text-muted">Monthly</dt>
-                <dd className="col-span-2 text-ink">
+                <dd className="text-ink">
                   {ledgerAdmin ? (
                     <RentAmountEdit
                       field="monthly_rent"
@@ -435,7 +435,7 @@ export default async function TenantDetailPage({
                   )}
                 </dd>
                 <dt className="text-muted">First month (prorated)</dt>
-                <dd className="col-span-2 text-ink">
+                <dd className="text-ink">
                   {ledgerAdmin ? (
                     <RentAmountEdit
                       field="first_month_rent"
@@ -454,7 +454,7 @@ export default async function TenantDetailPage({
                   )}
                 </dd>
                 <dt className="text-muted">Deposit (lease reference)</dt>
-                <dd className="col-span-2 text-ink">
+                <dd className="text-ink">
                   {ledgerAdmin ? (
                     <RentAmountEdit
                       field="security_deposit"
@@ -476,7 +476,7 @@ export default async function TenantDetailPage({
                   </p>
                 </dd>
                 <dt className="text-muted">Lease Start Date</dt>
-                <dd className="col-span-2 text-ink">
+                <dd className="text-ink">
                   {ledgerAdmin ? (
                     <LeaseDateEdit
                       field="start"
@@ -489,7 +489,7 @@ export default async function TenantDetailPage({
                   )}
                 </dd>
                 <dt className="text-muted">Lease End Date</dt>
-                <dd className="col-span-2 text-ink">
+                <dd className="text-ink">
                   <LeaseDateEdit
                     field="end"
                     tenancyId={active.id}
@@ -500,7 +500,7 @@ export default async function TenantDetailPage({
                 {active.move_out_date && (
                   <>
                     <dt className="text-muted">Moving out</dt>
-                    <dd className="col-span-2 text-ink">
+                    <dd className="text-ink">
                       {ledgerAdmin ? (
                         <LeaseDateEdit
                           field="moveout"
@@ -515,58 +515,75 @@ export default async function TenantDetailPage({
                   </>
                 )}
               </dl>
-              <div className="mt-4 flex flex-wrap items-center gap-4">
-                {ledgerAdmin &&
-                  (!active.move_out_date ? (
-                    <>
-                      <EndTenancyForm
-                        tenancyId={active.id}
-                        tenantId={tenant.id}
-                      />
-                      <TransferDialog
-                        tenancyId={active.id}
-                        tenantId={tenant.id}
-                        tenantName={tenant.full_name}
-                        currentRoomLabel={`${unitTitle(active)} · ${one(active.rooms)?.room_number ?? "—"}`}
-                        // Carry preview only — the server recomputes the
-                        // exact balance at transfer time.
-                        netBalance={ledger?.netBalance ?? 0}
-                        currentDeposit={
-                          active.security_deposit !== null
-                            ? Number(active.security_deposit)
-                            : null
-                        }
-                        rooms={assignableRooms}
-                      />
-                    </>
-                  ) : (
-                    <ReactivateTenancyButton
-                      tenancyId={active.id}
-                      tenantId={tenant.id}
-                      label="Cancel move out"
-                      variant="primary"
-                    />
-                  ))}
+              {/* Actions as labelled rows. Their own grid, not the fields'
+                  columns: the narrower label column leaves room for two
+                  buttons side by side. */}
+              <div className="mt-5 grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-6 gap-y-2.5 border-t border-stone/40 pt-4 text-sm">
+                {ledgerAdmin && (
+                  <>
+                    <span className="text-muted">Tenancy</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!active.move_out_date ? (
+                        <>
+                          <EndTenancyForm
+                            tenancyId={active.id}
+                            tenantId={tenant.id}
+                          />
+                          <TransferDialog
+                            tenancyId={active.id}
+                            tenantId={tenant.id}
+                            tenantName={tenant.full_name}
+                            currentRoomLabel={`${unitTitle(active)} · ${one(active.rooms)?.room_number ?? "—"}`}
+                            // Carry preview only — the server recomputes the
+                            // exact balance at transfer time.
+                            netBalance={ledger?.netBalance ?? 0}
+                            currentDeposit={
+                              active.security_deposit !== null
+                                ? Number(active.security_deposit)
+                                : null
+                            }
+                            rooms={assignableRooms}
+                          />
+                        </>
+                      ) : (
+                        <ReactivateTenancyButton
+                          tenancyId={active.id}
+                          tenantId={tenant.id}
+                          label="Cancel move out"
+                          variant="primary"
+                        />
+                      )}
+                    </div>
+                  </>
+                )}
                 {ledgerAdmin &&
                   !active.paused_at &&
                   (ledger?.netBalance ?? 0) > 0.01 && (
-                    <BalanceReminderButtons
-                      tenantId={tenant.id}
-                      tenantName={tenant.full_name}
-                      hasEmail={!!tenant.email?.trim()}
-                      hasPhone={!!tenant.phone?.trim()}
+                    <>
+                      <span className="text-muted">Balance reminder</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <BalanceReminderButtons
+                          tenantId={tenant.id}
+                          tenantName={tenant.full_name}
+                          hasEmail={!!tenant.email?.trim()}
+                          hasPhone={!!tenant.phone?.trim()}
+                        />
+                      </div>
+                    </>
+                  )}
+                <span className="text-muted">Lease PDF</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {active.lease_pdf_path && (
+                    <LeaseDownload
+                      tenancyId={active.id}
+                      unsigned={isUnsignedLeasePath(active.lease_pdf_path)}
                     />
                   )}
-                {active.lease_pdf_path && (
-                  <LeaseDownload
+                  <LeaseUpload
                     tenancyId={active.id}
-                    unsigned={isUnsignedLeasePath(active.lease_pdf_path)}
+                    hasLease={!!active.lease_pdf_path}
                   />
-                )}
-                <LeaseUpload
-                  tenancyId={active.id}
-                  hasLease={!!active.lease_pdf_path}
-                />
+                </div>
               </div>
             </>
           ) : (
