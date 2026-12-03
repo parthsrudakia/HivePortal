@@ -1,7 +1,7 @@
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { todayISO, currentRentCycle, rentCycleForMonth } from "@/lib/date";
-import { updateRoomsWithNotification } from "@/lib/notifications";
+import { occupyRoomForTenancy } from "@/lib/room-availability";
 import { computeLedger, rateForMonthISO } from "@/lib/rent";
 import { fetchLedgerSidecars, fetchTenantLedgers, tenantLedger } from "@/lib/rent-data";
 import type { Database } from "@/lib/supabase/types";
@@ -243,10 +243,7 @@ export async function addTenant(args: {
   }
 
   // 3. Future tenancies reserve the room until their start date.
-  await updateRoomsWithNotification(supabase, args.room_id, {
-    status: args.start_date > todayISO() ? "reserved" : "occupied",
-    pending_tenant: false,
-  });
+  await occupyRoomForTenancy(supabase, args.room_id, args.start_date);
 
   return {
     ok: true,

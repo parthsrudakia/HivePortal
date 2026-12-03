@@ -362,7 +362,22 @@ export function InlineDateEdit({
 
   const commit = (value: string) => {
     startTransition(async () => {
-      await setRoomAvailableFrom(roomId, value || null);
+      // Unchanged (a blur without an edit) saves nothing.
+      if ((value || null) === (date?.slice(0, 10) ?? null)) {
+        setEditing(false);
+        return;
+      }
+      const res = await setRoomAvailableFrom(roomId, value || null);
+      if ("error" in res) {
+        toast.error(`Couldn't change the date: ${res.error}`);
+      } else if (res.moveOutDate !== undefined) {
+        // A tenant lives in the room: their move-out date moved with it.
+        toast.success(
+          res.moveOutDate
+            ? `Tenant's move-out date set to ${fmtDate(res.moveOutDate)}.`
+            : "Tenant's move-out cancelled. They are staying.",
+        );
+      }
       setEditing(false);
     });
   };

@@ -1,7 +1,7 @@
 import type { createClient } from "@/lib/supabase/server";
 import { todayISO } from "@/lib/date";
 import { one } from "@/lib/relations";
-import { updateRoomsWithNotification } from "@/lib/notifications";
+import { occupyRoomForTenancy } from "@/lib/room-availability";
 
 type SupabaseServer = Awaited<ReturnType<typeof createClient>>;
 
@@ -124,13 +124,12 @@ export async function createTenancyForTenant(
 
   // Future tenancies reserve the room but do not become billable/active
   // until the lifecycle cron reaches their start date.
-  const { error: roomError } = await updateRoomsWithNotification(
+  // A tenant who is in the room now also clears a future available-from date
+  // left from the vacancy they just filled (occupyRoomForTenancy).
+  const { error: roomError } = await occupyRoomForTenancy(
     supabase,
     input.room_id,
-    {
-      status: future ? "reserved" : "occupied",
-      pending_tenant: false,
-    },
+    input.start_date,
   );
   if (roomError) {
     // tenancy_charges FK is on delete restrict — charges go first.

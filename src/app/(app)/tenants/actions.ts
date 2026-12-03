@@ -9,6 +9,7 @@ import { getSessionUser } from "@/lib/session";
 import type { Database } from "@/lib/supabase/types";
 import { one } from "@/lib/relations";
 import { updateRoomsWithNotification } from "@/lib/notifications";
+import { occupyRoomForTenancy } from "@/lib/room-availability";
 import {
   sendBalanceReminderOutlook,
   sendBalanceReminderGmail,
@@ -404,11 +405,10 @@ export async function createTenant(
     }
 
     // Future tenancies reserve the room but do not become billable/active
-    // until the lifecycle cron reaches their start date.
-    await updateRoomsWithNotification(supabase, room_id, {
-      status: start_date > todayISO() ? "reserved" : "occupied",
-      pending_tenant: false,
-    });
+    // until the lifecycle cron reaches their start date. A tenant who is in
+    // the room now also clears a future available-from date left from the
+    // vacancy they just filled, so the room drops off Inventory.
+    await occupyRoomForTenancy(supabase, room_id, start_date);
   }
 
   revalidatePath("/tenants");

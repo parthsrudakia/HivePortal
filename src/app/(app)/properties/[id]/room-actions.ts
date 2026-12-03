@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { Database } from "@/lib/supabase/types";
 import { updateRoomsWithNotification } from "@/lib/notifications";
+import { setRoomAvailableFromSynced } from "@/lib/room-availability";
+import { hasPermission } from "@/lib/section-access";
 
 type RoomStatus = Database["public"]["Enums"]["room_status"];
 const VALID_STATUSES: RoomStatus[] = [
@@ -124,6 +126,26 @@ export async function updateRoom(
   if ("error" in parsed) return parsed;
 
   const supabase = await createClient();
+
+  // The date goes first, on its own: with a tenant living in the room their
+  // move-out date moves with it (or the edit is refused), same as Inventory.
+  const { data: current } = await supabase
+    .from("rooms")
+    .select("available_from")
+    .eq("id", roomId)
+    .maybeSingle();
+  if (current && (current.available_from ?? null) !== parsed.available_from) {
+    const dated = await setRoomAvailableFromSynced(
+      supabase,
+      roomId,
+      parsed.available_from,
+      { canEditMoveOut: await hasPermission("ledger") },
+    );
+    if ("error" in dated) return { error: dated.error };
+    revalidatePath("/tenants");
+    revalidatePath("/inventory");
+  }
+
   const { error } = await updateRoomsWithNotification(supabase, roomId, parsed);
 
   if (error) return { error: error.message };

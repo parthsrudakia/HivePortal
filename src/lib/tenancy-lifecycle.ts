@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { todayISO } from "@/lib/date";
 import { updateRoomsWithNotification } from "@/lib/notifications";
+import { isStaleVacancyDate } from "@/lib/room-availability";
 
 type LifecycleResult = {
   activated: number;
@@ -54,7 +55,7 @@ export async function processExpiredTenancies(
   // free of the outgoing tenancy ended above.
   const { data: starting, error: startingError } = await supabase
     .from("tenancies")
-    .select("id, room_id")
+    .select("id, room_id, move_out_date")
     .eq("status", "upcoming")
     .lte("start_date", today);
   if (startingError) {
@@ -84,11 +85,45 @@ export async function processExpiredTenancies(
       };
     }
     if (startingRoomIds.length > 0) {
-      const { error: occupyError } = await updateRoomsWithNotification(
+      // A room still dated for a future vacancy would go straight back onto
+      // Inventory the moment it turns occupied, as if the tenant moving in
+      // were already leaving. Clear that date, unless the incoming tenant
+      // really does have a move-out scheduled (the date is then theirs).
+      const stayingRoomIds = (starting ?? [])
+        .filter((tenancy) => tenancy.room_id && !tenancy.move_out_date)
+        .map((tenancy) => tenancy.room_id as string);
+      let staleRoomIds: string[] = [];
+      if (stayingRoomIds.length > 0) {
+        const { data: dated, error: datedError } = await supabase
+          .from("rooms")
+          .select("id, available_from")
+          .in("id", stayingRoomIds);
+        if (datedError) {
+          return {
+            activated: startingIds.length,
+            ended: endedIds.length,
+            roomsReleased: 0,
+            error: datedError.message,
+          };
+        }
+        staleRoomIds = (dated ?? [])
+          .filter((room) => isStaleVacancyDate(room.available_from, today))
+          .map((room) => room.id as string);
+      }
+      const stale = new Set(staleRoomIds);
+      const { error: plainError } = await updateRoomsWithNotification(
         supabase,
-        startingRoomIds,
+        startingRoomIds.filter((id) => !stale.has(id)),
         { status: "occupied" },
       );
+      const occupyError =
+        plainError ??
+        (
+          await updateRoomsWithNotification(supabase, staleRoomIds, {
+            status: "occupied",
+            available_from: null,
+          })
+        ).error;
       if (occupyError) {
         return {
           activated: startingIds.length,

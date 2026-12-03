@@ -10,8 +10,8 @@ import {
   normalizeUnitAmenities,
   normalizeBuildingAmenities,
 } from "@/lib/amenities";
-import { todayISO } from "@/lib/date";
-import { assertSection } from "@/lib/section-access";
+import { assertSection, hasPermission } from "@/lib/section-access";
+import { setRoomAvailableFromSynced } from "@/lib/room-availability";
 import { freshListingFacebookAds } from "@/lib/facebook-ads";
 
 // Accept only http(s) web links for ad / photo URLs: a scheme, a host with a
@@ -389,7 +389,11 @@ export async function deleteListing(
   return { ok: true };
 }
 
-/** Undo a deleted listing — put the room back into the Inventory table. */
+/**
+ * Undo a deleted listing: the room goes back exactly as it was when it left
+ * Inventory. Only the "waiting for a tenant" flag is cleared; its date, price
+ * and status are untouched.
+ */
 export async function restoreListing(
   roomId: string,
 ): Promise<{ ok: true } | { error: string }> {
@@ -401,30 +405,6 @@ export async function restoreListing(
     .update({ pending_tenant: false })
     .eq("id", roomId);
   if (error) return { error: error.message };
-
-  // Clearing the flag alone isn't always enough to re-enter Inventory: an
-  // occupied room qualifies only with a FUTURE available_from, and the date
-  // can go stale while the listing sits deleted. Bump it to today (through
-  // the notification wrapper, since availability changes are watched) so
-  // Restore always lands the room back on the Inventory table.
-  const today = todayISO();
-  const { data: room } = await supabase
-    .from("rooms")
-    .select("status, available_from")
-    .eq("id", roomId)
-    .maybeSingle();
-  if (
-    room &&
-    room.status !== "available" &&
-    (!room.available_from || room.available_from < today)
-  ) {
-    const { error: bumpError } = await updateRoomsWithNotification(
-      supabase,
-      roomId,
-      { available_from: today },
-    );
-    if (bumpError) return { error: bumpError.message };
-  }
 
   revalidatePath("/inventory");
   revalidatePath("/tenants/new");
@@ -468,22 +448,28 @@ export async function cancelMoveOut(
   return { ok: true };
 }
 
-/** Set rooms.available_from. Pass null/empty to clear. */
+/**
+ * Set rooms.available_from. Pass null/empty to clear. On a room with a
+ * tenant in it, the tenant's move-out date moves with it (last day = the day
+ * before; cleared = staying), which needs the Financial edits permission.
+ * Returns the move-out date it wrote, if any.
+ */
 export async function setRoomAvailableFrom(
   roomId: string,
   date: string | null,
-): Promise<{ ok: true } | { error: string }> {
+): Promise<{ ok: true; moveOutDate?: string | null } | { error: string }> {
   await assertSection("inventory");
   const supabase = await createClient();
-  const value = date === null || date.trim() === "" ? null : date;
-  // Route through updateRoomsWithNotification so changing the move-out date
-  // reschedules the move-out cleaning and emails the unit's cleaners.
-  const { error } = await updateRoomsWithNotification(supabase, roomId, {
-    available_from: value,
+  const value = date === null || date.trim() === "" ? null : date.trim();
+  if (value !== null && !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return { error: "Date must be YYYY-MM-DD." };
+  const result = await setRoomAvailableFromSynced(supabase, roomId, value, {
+    canEditMoveOut: await hasPermission("ledger"),
   });
-  if (error) return { error: error.message };
+  if ("error" in result) return result;
   revalidatePath("/inventory");
+  revalidatePath("/tenants");
   revalidatePath("/tenants/new");
   revalidatePath(`/inventory/${roomId}`);
-  return { ok: true };
+  return result;
 }

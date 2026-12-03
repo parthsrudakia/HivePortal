@@ -2,6 +2,7 @@ import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { todayISO } from "@/lib/date";
 import { updateRoomsWithNotification } from "@/lib/notifications";
+import { setRoomAvailableFromSynced } from "@/lib/room-availability";
 import type { Database } from "@/lib/supabase/types";
 import { admin, one, propertyLabel } from "./helpers";
 
@@ -131,8 +132,21 @@ export async function setRoomStatus(args: {
 }) {
   const supabase = admin();
   const update: Record<string, unknown> = { status: args.status };
-  if (args.available_from !== undefined)
-    update.available_from = args.available_from;
+  if (args.available_from !== undefined) {
+    if (args.status === "occupied") {
+      // The tenant's move-out date moves with an occupied room's date (same
+      // rule as the Inventory date edit).
+      const synced = await setRoomAvailableFromSynced(
+        supabase,
+        args.room_id,
+        args.available_from || null,
+        { canEditMoveOut: true },
+      );
+      if ("error" in synced) throw new Error(synced.error);
+    } else {
+      update.available_from = args.available_from;
+    }
+  }
   const { error } = await updateRoomsWithNotification(
     supabase,
     args.room_id,
