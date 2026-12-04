@@ -112,7 +112,7 @@ function Stat({
 }) {
   return (
     <div className="min-w-0 border-l border-stone/40 pl-5 pr-4">
-      <div className="truncate text-sm text-muted">{label}</div>
+      <div className="truncate text-base font-medium text-muted">{label}</div>
       <div className="mt-1.5 text-4xl font-semibold leading-none tracking-tight tabular-nums text-ink">{value}</div>
       <div className="mt-2 min-h-[1.25rem] truncate text-sm text-muted">
         {change && (
@@ -611,6 +611,8 @@ function AccountCard({
             value={fmtNum(a.waitingOnUs.length)}
             hint={oldestWait !== null ? `oldest ${fmtNum(oldestWait)} days` : "all caught up"}
           />
+          {/* Rule between the two rows of four (between the two pairs of rows on small screens). */}
+          <div aria-hidden className="col-span-full ml-[21px] border-t border-stone/40" />
           <Stat
             label="First reply"
             value={fmtNum(a.firstReplyHours, " h")}
