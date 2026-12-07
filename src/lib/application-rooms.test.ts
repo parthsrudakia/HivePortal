@@ -16,6 +16,7 @@ const { listApplicationRooms, completeRoomApplication, roomApplicationToken } = 
 const NJ = "11111111-1111-4111-8111-111111111111";
 const NJ_COMPOSED = "11111111-1111-4111-8111-222222222222";
 const NJ_NO_CITY = "11111111-1111-4111-8111-333333333333";
+const NJ_DOWNTOWN = "11111111-1111-4111-8111-444444444444";
 const NY = "22222222-2222-4222-8222-111111111111";
 const NY_UNFLAGGED = "22222222-2222-4222-8222-222222222222";
 const ARCHIVED = "22222222-2222-4222-8222-333333333333";
@@ -31,6 +32,7 @@ const R_NO_CITY = "33333333-3333-4333-8333-000000000008";
 const R_NY = "33333333-3333-4333-8333-000000000009";
 const R_NY_UNFLAGGED = "33333333-3333-4333-8333-000000000010";
 const R_ARCHIVED = "33333333-3333-4333-8333-000000000011";
+const R_DOWNTOWN = "33333333-3333-4333-8333-000000000012";
 
 const NOW = new Date("2026-12-08T15:00:00.000Z");
 const TODAY = "2026-12-08";
@@ -56,6 +58,7 @@ function db() {
       { id: NJ, building_name: "Singh Tower", street_address: "2 Journal Sq Plaza", unit_number: "1504", neighborhood: "JSQ", is_new_york: false, archived_at: null },
       { id: NJ_COMPOSED, building_name: null, street_address: "505 Summit Ave", unit_number: "4B", neighborhood: "The Heights", is_new_york: false, archived_at: null },
       { id: NJ_NO_CITY, building_name: null, street_address: "9 Nowhere St", unit_number: "1", neighborhood: "Somewhere", is_new_york: false, archived_at: null },
+      { id: NJ_DOWNTOWN, building_name: null, street_address: "69 Erie Street", unit_number: "4", neighborhood: "Historic Downtown", is_new_york: false, archived_at: null },
       { id: NY, building_name: null, street_address: "123 E 54th St", unit_number: "2", neighborhood: "UES", is_new_york: true, archived_at: null },
       { id: NY_UNFLAGGED, building_name: null, street_address: "77 Water St", unit_number: "9", neighborhood: "FiDi", is_new_york: null, archived_at: null },
       { id: ARCHIVED, building_name: null, street_address: "1 Old Rd", unit_number: "1", neighborhood: "JSQ", is_new_york: false, archived_at: "2026-10-01T00:00:00Z" },
@@ -72,6 +75,7 @@ function db() {
       room(R_NY, NY),
       room(R_NY_UNFLAGGED, NY_UNFLAGGED),
       room(R_ARCHIVED, ARCHIVED),
+      room(R_DOWNTOWN, NJ_DOWNTOWN, { room_number: "Room 3", base_rent: 1500, total_rent: 1625 }),
     ],
     agreement_addresses: [
       { property_id: NJ, full_address: "2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306" },
@@ -119,7 +123,7 @@ function body(overrides: Record<string, unknown> = {}) {
 describe("rooms for the apply-now dropdown", () => {
   it("lists only NJ rooms in inventory that can get a complete agreement", async () => {
     const rooms = await listApplicationRooms(db().client(), TODAY);
-    expect(rooms.map((r) => r.room_id)).toEqual([R_COMPOSED, R_AVAILABLE, R_SOON]);
+    expect(rooms.map((r) => r.room_id)).toEqual([R_COMPOSED, R_DOWNTOWN, R_AVAILABLE, R_SOON]);
   });
 
   it("gives the agreement address, the rent breakdown and the move-in date", async () => {
@@ -139,6 +143,9 @@ describe("rooms for the apply-now dropdown", () => {
     expect(rooms.find((r) => r.room_id === R_SOON)?.available_from).toBe("2026-12-20");
     expect(rooms.find((r) => r.room_id === R_COMPOSED)?.address).toBe(
       "505 Summit Ave, Apt 4B, Jersey City, NJ",
+    );
+    expect(rooms.find((r) => r.room_id === R_DOWNTOWN)?.address).toBe(
+      "69 Erie Street, Apt 4, Jersey City, NJ",
     );
   });
 
