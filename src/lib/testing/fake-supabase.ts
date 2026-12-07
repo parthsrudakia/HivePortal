@@ -137,6 +137,12 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     let out: FakeRow[];
     if (this.op === "insert") {
       const list = Array.isArray(this.values) ? this.values : [this.values];
+      // Unique indexes, like the real table's (e.g. application_invites.token).
+      for (const col of this.db.unique[this.table] ?? []) {
+        if (list.some((v) => v[col] != null && rows.some((r) => r[col] === v[col]))) {
+          return { data: null, error: { message: `duplicate key value violates unique constraint on ${col}` } };
+        }
+      }
       out = list.map((v) => ({ id: randomUUID(), created_at: new Date().toISOString(), ...v }));
       rows.push(...out);
       if (!this.returning) return { data: null, error: null };
@@ -179,9 +185,15 @@ export class FakeDb {
   tables: Record<string, FakeRow[]>;
   /** "table:op" → error message returned by the next such call. */
   failNext: Record<string, string> = {};
+  /** table → columns with a unique index; a duplicate insert fails. */
+  unique: Record<string, string[]>;
 
-  constructor(tables: Record<string, FakeRow[]> = {}) {
+  constructor(
+    tables: Record<string, FakeRow[]> = {},
+    unique: Record<string, string[]> = { application_invites: ["token"] },
+  ) {
     this.tables = tables;
+    this.unique = unique;
   }
 
   client(): SupabaseClient {
