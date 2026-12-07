@@ -1,19 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
-import { cancelApplicationInvite, createApplicationInvite } from "./actions";
-
-const fieldLabel = "text-xs font-medium uppercase tracking-wide text-muted";
-const fieldInput =
-  "rounded-lg border border-stone bg-white px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none";
-
-export type InviteUnitOption = {
-  id: string;
-  label: string;
-  isNewYork: boolean;
-  rooms: { id: string; label: string; rent: number | null }[];
-};
+import { cancelApplicationInvite } from "./actions";
 
 export type InviteRow = {
   id: string;
@@ -35,14 +24,6 @@ export type InviteRow = {
   depositEmailSent: boolean;
 };
 
-const NY_MESSAGE =
-  "New York units: send the agreement from the Agreements page as usual.";
-
-function money(n: number | null): string {
-  if (n == null) return "";
-  return Number.isInteger(n) ? String(n) : n.toFixed(2);
-}
-
 async function copy(url: string) {
   try {
     await navigator.clipboard.writeText(url);
@@ -52,69 +33,13 @@ async function copy(url: string) {
   }
 }
 
-export function ApplicationInvites({
-  units,
-  invites,
-}: {
-  units: InviteUnitOption[];
-  invites: InviteRow[];
-}) {
-  const [unitId, setUnitId] = useState("");
-  const [roomId, setRoomId] = useState("");
-  const [email, setEmail] = useState("");
-  const [name, setName] = useState("");
-  const [rent, setRent] = useState("");
-  const [deposit, setDeposit] = useState("");
-  const [sending, setSending] = useState(false);
-  const [lastUrl, setLastUrl] = useState<string | null>(null);
+/** Application links sent from the agreement form, and the ones made when an
+ *  applicant picks an NJ room on hiveny.com/apply-now. */
+export function ApplicationInvites({ invites }: { invites: InviteRow[] }) {
   const [cancelling, setCancelling] = useState<string | null>(null);
 
-  const unit = useMemo(() => units.find((u) => u.id === unitId) ?? null, [units, unitId]);
   const open = invites.filter((i) => i.status === "sent");
   const closed = invites.filter((i) => i.status !== "sent");
-
-  const pickUnit = (id: string) => {
-    setUnitId(id);
-    setRoomId("");
-    setRent("");
-    setDeposit("");
-  };
-  // Rent defaults to the room's total rent and the deposit to one month's
-  // rent; both stay editable here (never by the applicant).
-  const pickRoom = (id: string) => {
-    setRoomId(id);
-    const room = unit?.rooms.find((r) => r.id === id);
-    setRent(money(room?.rent ?? null));
-    setDeposit(money(room?.rent ?? null));
-  };
-
-  const send = async () => {
-    if (!unit || !roomId) {
-      toast.error("Pick a unit and a room.");
-      return;
-    }
-    setSending(true);
-    try {
-      const res = await createApplicationInvite({
-        propertyId: unit.id,
-        roomId,
-        applicantEmail: email,
-        applicantName: name,
-        rent,
-        securityDeposit: deposit,
-      });
-      if (res.ok && res.url) {
-        toast.success(`Application link sent to ${email.trim()}.`);
-        setLastUrl(res.url);
-        setEmail("");
-        setName("");
-      } else {
-        toast.error(res.error ?? "Couldn't send the link.");
-      }
-    } finally {
-      setSending(false);
-    }
-  };
 
   const cancel = async (id: string) => {
     if (!window.confirm("Cancel this application link? The applicant won't be able to use it.")) return;
@@ -131,116 +56,15 @@ export function ApplicationInvites({
   return (
     <section className="rounded-2xl bg-white p-6 shadow-sm">
       <h2 className="text-sm font-medium uppercase tracking-wide text-muted">
-        Send application link
+        Application links
       </h2>
       <p className="mt-1 text-xs text-muted">
-        The applicant applies on hiveny.com (details, dates, photo ID, fee).
-        Once they pay, the agreement goes to this email with the rent and
-        deposit set here. Links work for 14 days.
+        Sent with Send application link above, plus NJ rooms applicants picked
+        on hiveny.com. Once they pay the fee, the agreement goes out with the
+        rent and deposit shown.
       </p>
 
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <label className="flex flex-col gap-1.5">
-          <span className={fieldLabel}>Unit *</span>
-          <select value={unitId} onChange={(e) => pickUnit(e.target.value)} className={fieldInput}>
-            <option value="">Pick a unit</option>
-            {units.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.label}
-                {u.isNewYork ? " (New York)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className={fieldLabel}>Room *</span>
-          <select
-            value={roomId}
-            onChange={(e) => pickRoom(e.target.value)}
-            disabled={!unit || unit.isNewYork}
-            className={fieldInput}
-          >
-            <option value="">{unit ? "Pick a room" : "Pick a unit first"}</option>
-            {(unit?.rooms ?? []).map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label}
-                {r.rent != null ? ` · $${r.rent.toLocaleString("en-US")}` : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-        {unit?.isNewYork && (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 sm:col-span-2">
-            {NY_MESSAGE}
-          </p>
-        )}
-        <label className="flex flex-col gap-1.5">
-          <span className={fieldLabel}>Applicant email *</span>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="applicant@example.com"
-            className={fieldInput}
-          />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className={fieldLabel}>Applicant name</span>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Optional"
-            className={fieldInput}
-          />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className={fieldLabel}>Monthly rent *</span>
-          <input
-            type="text"
-            inputMode="decimal"
-            value={rent}
-            onChange={(e) => setRent(e.target.value)}
-            className={fieldInput}
-          />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className={fieldLabel}>Security deposit *</span>
-          <input
-            type="text"
-            inputMode="decimal"
-            value={deposit}
-            onChange={(e) => setDeposit(e.target.value)}
-            className={fieldInput}
-          />
-        </label>
-      </div>
-
-      <div className="mt-5 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={send}
-          disabled={sending || !unit || unit.isNewYork || !roomId || !email.trim()}
-          aria-busy={sending}
-          className="rounded-full bg-accent px-5 py-2 text-xs font-medium uppercase tracking-wide text-white transition hover:bg-accent-dark disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {sending ? "Sending…" : "Send application link"}
-        </button>
-        {lastUrl && (
-          <span className="flex min-w-0 items-center gap-2 text-xs text-muted">
-            <span className="truncate">{lastUrl}</span>
-            <button
-              type="button"
-              onClick={() => copy(lastUrl)}
-              className="shrink-0 font-semibold uppercase tracking-wider text-accent-text hover:text-accent-dark"
-            >
-              Copy link
-            </button>
-          </span>
-        )}
-      </div>
-
-      <h3 className="mt-8 text-xs font-medium uppercase tracking-wide text-muted">
+      <h3 className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">
         Open links ({open.length})
       </h3>
       {open.length === 0 ? (
