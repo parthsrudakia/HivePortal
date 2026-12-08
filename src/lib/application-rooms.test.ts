@@ -9,14 +9,15 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = "test-key";
 process.env.APPLICATIONS_API_KEY = "test-applications-key";
 
 const { FakeDb } = await import("./testing/fake-supabase");
-const { listApplicationRooms, completeRoomApplication, roomApplicationToken } = await import(
-  "./application-rooms"
-);
+const { listApplicationRooms, completeRoomApplication, roomApplicationToken, isRoomApplicationBody } =
+  await import("./application-rooms");
 
 const NJ = "11111111-1111-4111-8111-111111111111";
 const NJ_COMPOSED = "11111111-1111-4111-8111-222222222222";
 const NJ_NO_CITY = "11111111-1111-4111-8111-333333333333";
 const NJ_DOWNTOWN = "11111111-1111-4111-8111-444444444444";
+const NJ_NEW_YORK_AVE = "11111111-1111-4111-8111-555555555555";
+const NY_BROOKLYN = "22222222-2222-4222-8222-444444444444";
 const NY = "22222222-2222-4222-8222-111111111111";
 const NY_UNFLAGGED = "22222222-2222-4222-8222-222222222222";
 const ARCHIVED = "22222222-2222-4222-8222-333333333333";
@@ -33,6 +34,8 @@ const R_NY = "33333333-3333-4333-8333-000000000009";
 const R_NY_UNFLAGGED = "33333333-3333-4333-8333-000000000010";
 const R_ARCHIVED = "33333333-3333-4333-8333-000000000011";
 const R_DOWNTOWN = "33333333-3333-4333-8333-000000000012";
+const R_NEW_YORK_AVE = "33333333-3333-4333-8333-000000000013";
+const R_BROOKLYN = "33333333-3333-4333-8333-000000000014";
 
 const NOW = new Date("2026-12-08T15:00:00.000Z");
 const TODAY = "2026-12-08";
@@ -62,6 +65,8 @@ function db() {
       { id: NY, building_name: null, street_address: "123 E 54th St", unit_number: "2", neighborhood: "UES", is_new_york: true, archived_at: null },
       { id: NY_UNFLAGGED, building_name: null, street_address: "77 Water St", unit_number: "9", neighborhood: "FiDi", is_new_york: null, archived_at: null },
       { id: ARCHIVED, building_name: null, street_address: "1 Old Rd", unit_number: "1", neighborhood: "JSQ", is_new_york: false, archived_at: "2026-10-01T00:00:00Z" },
+      { id: NJ_NEW_YORK_AVE, building_name: null, street_address: "120 New York Ave", unit_number: "2", neighborhood: "The Heights", is_new_york: false, archived_at: null },
+      { id: NY_BROOKLYN, building_name: null, street_address: "15 Court St", unit_number: "3", neighborhood: "Brooklyn Heights", is_new_york: null, archived_at: null },
     ],
     rooms: [
       room(R_AVAILABLE, NJ, { room_number: "Room 1" }),
@@ -76,10 +81,14 @@ function db() {
       room(R_NY_UNFLAGGED, NY_UNFLAGGED),
       room(R_ARCHIVED, ARCHIVED),
       room(R_DOWNTOWN, NJ_DOWNTOWN, { room_number: "Room 3", base_rent: 1500, total_rent: 1625 }),
+      room(R_NEW_YORK_AVE, NJ_NEW_YORK_AVE),
+      room(R_BROOKLYN, NY_BROOKLYN),
     ],
     agreement_addresses: [
       { property_id: NJ, full_address: "2 Journal Sq Plaza, Apt 1504, Jersey City, NJ 07306" },
       { property_id: NY_UNFLAGGED, full_address: "77 Water St, Apt 9, New York, NY 10005" },
+      { property_id: NJ_NEW_YORK_AVE, full_address: "120 New York Ave, Apt 2, Jersey City, NJ 07307" },
+      { property_id: NY_BROOKLYN, full_address: "15 Court St, Apt 3, Brooklyn, NY 11201" },
     ],
     application_invites: [],
     agreement_requests: [],
@@ -94,6 +103,11 @@ function fakeSend(fake: InstanceType<typeof FakeDb>, opts: { gate?: Promise<void
       id,
       room_id: input.roomId,
       recipient_email: input.recipientEmail,
+      status: "pending",
+      expires_at: new Date(NOW.getTime() + 48 * 3600_000).toISOString(),
+      signed_at: null,
+      input: { leaseStartDate: input.leaseStartDate },
+      assigned_tenancy_id: null,
       created_at: new Date().toISOString(),
     });
     return {
@@ -123,7 +137,7 @@ function body(overrides: Record<string, unknown> = {}) {
 describe("rooms for the apply-now dropdown", () => {
   it("lists only NJ rooms in inventory that can get a complete agreement", async () => {
     const rooms = await listApplicationRooms(db().client(), TODAY);
-    expect(rooms.map((r) => r.room_id)).toEqual([R_COMPOSED, R_DOWNTOWN, R_AVAILABLE, R_SOON]);
+    expect(rooms.map((r) => r.room_id)).toEqual([R_NEW_YORK_AVE, R_COMPOSED, R_DOWNTOWN, R_AVAILABLE, R_SOON]);
   });
 
   it("gives the agreement address, the rent breakdown and the move-in date", async () => {
@@ -153,6 +167,9 @@ describe("rooms for the apply-now dropdown", () => {
     const ids = (await listApplicationRooms(db().client(), TODAY)).map((r) => r.room_id);
     expect(ids).not.toContain(R_NY);
     expect(ids).not.toContain(R_NY_UNFLAGGED);
+    expect(ids).not.toContain(R_BROOKLYN);
+    // A Jersey City street named after New York is still New Jersey.
+    expect(ids).toContain(R_NEW_YORK_AVE);
   });
 
   it("drops a room once its move-in date has passed while still occupied", async () => {
@@ -230,6 +247,7 @@ describe("completing a paid application for a picked room", () => {
   it.each([
     ["a New York room", R_NY, "New York rooms get their agreement from the team."],
     ["an unflagged New York unit", R_NY_UNFLAGGED, "New York rooms get their agreement from the team."],
+    ["an unflagged Brooklyn unit", R_BROOKLYN, "New York rooms get their agreement from the team."],
     ["an occupied room", R_OCCUPIED, "That room is no longer available."],
     ["a room with a tenant pending", R_PENDING, "That room is no longer available."],
     ["a unit with no city on file", R_NO_CITY, "That unit's address has no city and state on file, so the agreement would be incomplete."],
@@ -270,6 +288,8 @@ describe("completing a paid application for a picked room", () => {
     [{ start_date: "2026-12-01" }, "The start date must be today or later."],
     [{ end_date: "2026-12-15" }, "The end date must be after the start date."],
     [{ start_date: "2026-02-30" }, "The start and end dates must be real dates."],
+    [{ start_date: "2026-13-01" }, "The start and end dates must be real dates."],
+    [{ end_date: "2027-00-10" }, "The start and end dates must be real dates."],
   ])("refuses bad dates %j", async (overrides, error) => {
     const fake = db();
     const res = await completeRoomApplication(fake.client(), body(overrides), deps(fakeSend(fake)));
@@ -309,5 +329,170 @@ describe("completing a paid application for a picked room", () => {
     expect(roomApplicationToken("77")).not.toBe(roomApplicationToken("78"));
     expect(roomApplicationToken("77", "a")).not.toBe(roomApplicationToken("77", "b"));
     expect(roomApplicationToken("77")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+});
+
+describe("one room, one applicant", () => {
+  const other = { website_application_id: 88, email: "sam@example.com", full_name: "Sam Second" };
+
+  it("hides and refuses a room once another application has its agreement out", async () => {
+    const fake = db();
+    const send = fakeSend(fake);
+    await completeRoomApplication(fake.client(), body(), deps(send));
+
+    const ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
+    expect(ids).not.toContain(R_AVAILABLE);
+    const second = await completeRoomApplication(fake.client(), body(other), deps(send));
+    expect(second.httpStatus).toBe(400);
+    expect(second.body).toEqual({ ok: false, status: "room_unavailable", error: "That room is no longer available." });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts an open application link for the room, but not an expired one", async () => {
+    const fake = db();
+    fake.rows("application_invites").push({
+      id: "inv-other",
+      token: "other-token",
+      room_id: R_AVAILABLE,
+      status: "sent",
+      expires_at: "2026-12-10T00:00:00Z",
+      claimed_at: null,
+      website_application_id: null,
+    });
+    let ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
+    expect(ids).not.toContain(R_AVAILABLE);
+
+    fake.rows("application_invites")[0].expires_at = "2026-12-01T00:00:00Z";
+    ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
+    expect(ids).toContain(R_AVAILABLE);
+  });
+
+  it("frees the room when the unsigned agreement expires", async () => {
+    const fake = db();
+    fake.rows("agreement_requests").push({
+      id: "req-old",
+      room_id: R_AVAILABLE,
+      status: "pending",
+      expires_at: "2026-12-07T00:00:00Z",
+      signed_at: null,
+      input: { leaseStartDate: "2026-12-10" },
+      assigned_tenancy_id: null,
+    });
+    const ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
+    expect(ids).toContain(R_AVAILABLE);
+  });
+
+  it.each([
+    ["the next tenant signed, not booked into the portal yet", "2026-12-20", null, false],
+    ["the current tenant's own agreement", "2026-06-01", null, true],
+    ["a signed agreement already linked to a tenancy", "2026-12-20", "ten-1", true],
+  ])("for a room freeing up, %s", async (_label, leaseStart, tenancy, listed) => {
+    const fake = db();
+    fake.rows("agreement_requests").push({
+      id: "req-signed",
+      room_id: R_SOON,
+      status: "signed",
+      expires_at: "2026-11-30T00:00:00Z",
+      signed_at: "2026-11-28T00:00:00Z",
+      input: { leaseStartDate: leaseStart },
+      assigned_tenancy_id: tenancy,
+    });
+    const ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
+    expect(ids.includes(R_SOON)).toBe(listed);
+  });
+});
+
+describe("retrying an application", () => {
+  const failingOnce = (fake: InstanceType<typeof FakeDb>) => {
+    const ok = fakeSend(fake);
+    let calls = 0;
+    return vi.fn(async (input: Record<string, unknown>) => {
+      calls += 1;
+      if (calls === 1) return { ok: false as const, error: "Outlook said no" };
+      return ok(input);
+    });
+  };
+
+  it("after a failed send, re-checks the room: a room taken meanwhile is refused", async () => {
+    const fake = db();
+    const send = failingOnce(fake);
+    const first = await completeRoomApplication(fake.client(), body(), { send, now: () => NOW, today: () => TODAY });
+    expect(first.body).toMatchObject({ status: "send_failed" });
+
+    fake.rows("rooms").find((r) => r.id === R_AVAILABLE)!.pending_tenant = true;
+    const again = await completeRoomApplication(fake.client(), body(), { send, now: () => NOW, today: () => TODAY });
+    expect(again.body).toEqual({ ok: false, status: "room_unavailable", error: "That room is no longer available." });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("after a failed send, can move to another room with that room's rent", async () => {
+    const fake = db();
+    const send = failingOnce(fake);
+    await completeRoomApplication(fake.client(), body(), { send, now: () => NOW, today: () => TODAY });
+
+    const moved = await completeRoomApplication(
+      fake.client(),
+      body({ room_id: R_SOON, start_date: "2026-12-20" }),
+      { send, now: () => NOW, today: () => TODAY },
+    );
+    expect(moved.body).toMatchObject({ ok: true, status: "sent" });
+    expect(send.mock.calls[1][0]).toMatchObject({ roomId: R_SOON, rent: "1775", securityDeposit: "1775" });
+    const invites = fake.rows("application_invites");
+    expect(invites).toHaveLength(1);
+    expect(invites[0]).toMatchObject({ room_id: R_SOON, rent: 1775, status: "used" });
+  });
+
+  it("still answers already_sent after the API key is rotated", async () => {
+    const fake = db();
+    const send = fakeSend(fake);
+    await completeRoomApplication(fake.client(), body(), deps(send));
+    const before = process.env.APPLICATIONS_API_KEY;
+    process.env.APPLICATIONS_API_KEY = "rotated-key";
+    try {
+      const again = await completeRoomApplication(fake.client(), body(), deps(send));
+      expect(again.body).toMatchObject({ ok: true, status: "already_sent", agreement_request_id: "req-1" });
+    } finally {
+      process.env.APPLICATIONS_API_KEY = before;
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(fake.rows("application_invites")).toHaveLength(1);
+  });
+
+  it("won't switch rooms while the first room's send is under way", async () => {
+    const fake = db();
+    fake.rows("application_invites").push({
+      id: "inv-77",
+      token: roomApplicationToken("77"),
+      room_id: R_AVAILABLE,
+      property_id: NJ,
+      status: "sent",
+      expires_at: "2026-12-15T00:00:00Z",
+      claimed_at: "2026-12-08T14:59:50Z",
+      website_application_id: "77",
+      created_at: "2026-12-08T14:59:00Z",
+    });
+    const send = fakeSend(fake);
+    const res = await completeRoomApplication(
+      fake.client(),
+      body({ room_id: R_SOON, start_date: "2026-12-20" }),
+      deps(send),
+    );
+    expect(res.httpStatus).toBe(409);
+    expect(res.body).toMatchObject({ status: "in_progress" });
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("which completions are room picks", () => {
+  it.each([
+    [{ room_id: R_AVAILABLE }, true],
+    [{ room_id: R_AVAILABLE, token: null }, true],
+    [{ room_id: R_AVAILABLE, token: "" }, true],
+    [{ room_id: R_AVAILABLE, token: "abc" }, false],
+    [{ token: "abc" }, false],
+    [{ room_id: "" }, false],
+    [null, false],
+  ])("%j → %s", (b, expected) => {
+    expect(isRoomApplicationBody(b)).toBe(expected);
   });
 });

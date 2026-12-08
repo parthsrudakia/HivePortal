@@ -8,6 +8,7 @@ import {
   agreementFilename,
 } from "@/lib/agreement-pdf";
 import { createApplicationInvite, sendAgreementToTenant } from "./actions";
+import { keepsUnit, refillMoney } from "./form-logic";
 
 export type TenancyPrefill = {
   id: string;
@@ -115,8 +116,8 @@ export function AgreementGenerator({
   // The rent and deposit a picked room filled in, so picking another room
   // replaces them but never overwrites amounts typed by hand.
   const [autoMoney, setAutoMoney] = useState<{ rent: string; deposit: string } | null>(null);
-  // Set only by picking from the property dropdown (or a prefill); cleared as
-  // soon as the address text is hand-edited so the server re-matches it.
+  // Set by picking from the property dropdown (or a prefill). A hand edit
+  // keeps it while the street line is unchanged (see keepsUnit).
   const [propertyId, setPropertyId] = useState("");
   // Set when the room is picked from the property's room list; cleared when
   // the room is typed or the property changes so the server re-matches it.
@@ -150,20 +151,13 @@ export function AgreementGenerator({
   );
 
   // Rent defaults to the room's total (base + services) and the deposit to
-  // one month's rent; both stay editable.
+  // one month's rent; both stay editable. Amounts typed by hand are never
+  // touched; amounts a previous room filled in are replaced, or cleared when
+  // the new room has no rent, so another room's price can't go out.
   const fillMoney = (room: PropertyOption["rooms"][number] | undefined) => {
     const rent = moneyText(room?.totalRent);
-    if (!rent) return;
-    setForm((prev) => {
-      const untouched = (field: "rent" | "securityDeposit", auto: string | undefined) =>
-        !prev[field].trim() || prev[field] === auto;
-      return {
-        ...prev,
-        rent: untouched("rent", autoMoney?.rent) ? rent : prev.rent,
-        securityDeposit: untouched("securityDeposit", autoMoney?.deposit) ? rent : prev.securityDeposit,
-      };
-    });
-    setAutoMoney({ rent, deposit: rent });
+    setForm((prev) => ({ ...prev, ...refillMoney(prev, autoMoney, rent) }));
+    setAutoMoney(rent ? { rent, deposit: rent } : null);
   };
 
   const pickProperty = (p: PropertyOption) => {
@@ -176,7 +170,8 @@ export function AgreementGenerator({
     }));
     setPropertyId(p.id);
     setRoomId(only?.id ?? "");
-    if (only) fillMoney(only);
+    // A new unit: its single room's rent, or clear what the last room filled in.
+    fillMoney(only);
     setShowProperties(false);
   };
 
@@ -420,9 +415,16 @@ export function AgreementGenerator({
               type="text"
               value={form.propertyAddress}
               onChange={(e) => {
-                set("propertyAddress")(e.target.value);
-                setPropertyId("");
-                setRoomId("");
+                const text = e.target.value;
+                set("propertyAddress")(text);
+                // Adding to the picked unit's address (e.g. the city and
+                // state it's missing) keeps the unit; rewriting the street
+                // line means searching for another one.
+                if (!keepsUnit(text, selectedProperty?.address)) {
+                  setPropertyId("");
+                  setRoomId("");
+                  fillMoney(undefined);
+                }
                 setShowProperties(true);
               }}
               onFocus={() => setShowProperties(true)}

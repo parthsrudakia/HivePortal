@@ -132,11 +132,14 @@ export async function sendAgreementToTenant(
   if (!payload.propertyId || !UUID_RE.test(payload.propertyId)) {
     return { ok: false, error: "Pick the unit from the list." };
   }
-  const { data: property } = await supabase
+  const { data: property, error: propertyError } = await supabase
     .from("properties")
     .select("is_new_york")
     .eq("id", payload.propertyId)
     .maybeSingle();
+  if (propertyError) {
+    return { ok: false, error: "Couldn't load the unit. Try again in a moment." };
+  }
   if (!property) return { ok: false, error: "That unit isn't in the portal." };
   if (payload.roomId && !UUID_RE.test(payload.roomId)) {
     return { ok: false, error: "Invalid room id." };

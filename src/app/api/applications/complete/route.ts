@@ -22,7 +22,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireBearer } from "@/lib/api-auth";
 import { agreementsAdmin } from "@/lib/agreement-send";
 import { completeInvite } from "@/lib/application-invites";
-import { completeRoomApplication } from "@/lib/application-rooms";
+import { completeRoomApplication, isRoomApplicationBody } from "@/lib/application-rooms";
 
 export const dynamic = "force-dynamic";
 // Generating the PDF and confirming the send can take a while.
@@ -41,11 +41,7 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  const isRoomApplication =
-    body !== null &&
-    typeof body === "object" &&
-    "room_id" in body &&
-    !("token" in body);
+  const isRoomApplication = isRoomApplicationBody(body);
   const result = isRoomApplication
     ? await completeRoomApplication(agreementsAdmin(), body)
     : await completeInvite(agreementsAdmin(), body);
