@@ -16,6 +16,13 @@ export function SalesKpisApiDocs() {
           responds <Code>503</Code>; a missing or wrong token gets{" "}
           <Code>401</Code>.
         </p>
+        <p>
+          An agent may instead be given its own key (
+          <Code>SALES_KPIS_AGENT_KEYS</Code>). It is sent the same way, but it
+          may only post with its own <Code>agent</Code> value (anything else
+          gets <Code>403</Code> and nothing is saved), and both{" "}
+          <Code>GET</Code> calls list only that agent&apos;s accounts.
+        </p>
       </Section>
 
       <Section title="POST /api/sales-kpis">
