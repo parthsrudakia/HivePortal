@@ -16,8 +16,10 @@
  * same way.
  *
  * Auth: static bearer token `SALES_KPIS_API_KEY` — its own key, so agents
- * holding it can't read tenant PII or anything else. Writes go through the
- * service role and only touch sales_kpi_days / sales_kpi_streams.
+ * holding it can't read tenant PII or anything else — or one agent's own key
+ * from `SALES_KPIS_AGENT_KEYS`, which may only post as that agent and only
+ * lists that agent's accounts (src/lib/sales-kpi-auth.ts). Writes go through
+ * the service role and only touch sales_kpi_days / sales_kpi_streams.
  *
  * Docs: /developers (Sales KPIs tab) — keep in sync when this changes.
  */
@@ -26,12 +28,11 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/types";
-import { requireBearer } from "@/lib/api-auth";
+import { salesKpiCaller, wrongAgent } from "@/lib/sales-kpi-auth";
 import { KPI_START_DAY, SalesKpiPayloadSchema, accountKey, streamOf, toDayRows } from "@/lib/sales-kpis";
 
 export const dynamic = "force-dynamic";
 
-const API_KEY = "SALES_KPIS_API_KEY";
 const CHUNK = 500;
 
 function admin() {
@@ -46,8 +47,8 @@ const fail = (status: number, error: string, extra?: Record<string, unknown>) =>
   NextResponse.json({ error, ...extra }, { status });
 
 export async function POST(req: Request) {
-  const denied = requireBearer(req, API_KEY);
-  if (denied) return denied;
+  const caller = salesKpiCaller(req);
+  if (caller instanceof NextResponse) return caller;
 
   let json: unknown;
   try {
@@ -62,6 +63,8 @@ export async function POST(req: Request) {
     });
 
   const payload = parsed.data;
+  const notOwn = wrongAgent(caller, payload.agent);
+  if (notOwn) return notOwn;
   const tooEarly = (payload.days ?? []).filter((d) => d.date < KPI_START_DAY).map((d) => d.date);
   if (tooEarly.length > 0)
     return fail(400, `KPIs are measured from ${KPI_START_DAY}. Remove earlier days; nothing was saved.`, {
@@ -120,8 +123,8 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
-  const denied = requireBearer(req, API_KEY);
-  if (denied) return denied;
+  const caller = salesKpiCaller(req);
+  if (caller instanceof NextResponse) return caller;
 
   const account = new URL(req.url).searchParams.get("account")?.trim();
   const sb = admin();
@@ -130,6 +133,8 @@ export async function GET(req: Request) {
     .select("account_key, account_name, platform, agent, open_as_of, listings_as_of, last_received_at")
     .order("account_key");
   if (account) q = q.eq("account_key", accountKey(account));
+  // A per-agent key sees only its own accounts.
+  if (caller.agent) q = q.eq("agent", caller.agent);
   const { data: streams, error } = await q;
   if (error) return fail(500, `Failed to load accounts: ${error.message}`);
 

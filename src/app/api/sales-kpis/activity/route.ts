@@ -15,7 +15,7 @@
  * header (lead, address, rejected) is replaced by the latest send; messages
  * are only ever added.
  *
- * Auth: the same `SALES_KPIS_API_KEY` as /api/sales-kpis. Writes go through
+ * Auth: the same keys as /api/sales-kpis (shared or per-agent). Writes go through
  * the service role and only touch the sales_kpi_* tables.
  *
  * Docs: /developers (Sales KPIs tab) — keep in sync when this changes.
@@ -25,14 +25,13 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/types";
-import { requireBearer } from "@/lib/api-auth";
+import { salesKpiCaller, wrongAgent } from "@/lib/sales-kpi-auth";
 import { SalesActivityPayloadSchema, accountKey, streamOf } from "@/lib/sales-kpis";
 import { toMessageRows, toThreadRows } from "@/lib/sales-kpi-activity";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const API_KEY = "SALES_KPIS_API_KEY";
 const CHUNK = 500;
 
 function admin() {
@@ -47,8 +46,8 @@ const fail = (status: number, error: string, extra?: Record<string, unknown>) =>
   NextResponse.json({ error, ...extra }, { status });
 
 export async function POST(req: Request) {
-  const denied = requireBearer(req, API_KEY);
-  if (denied) return denied;
+  const caller = salesKpiCaller(req);
+  if (caller instanceof NextResponse) return caller;
 
   let json: unknown;
   try {
@@ -63,6 +62,8 @@ export async function POST(req: Request) {
     });
 
   const payload = parsed.data;
+  const notOwn = wrongAgent(caller, payload.agent);
+  if (notOwn) return notOwn;
   const sb = admin();
   const now = new Date().toISOString();
   const stream = streamOf(payload);
@@ -114,8 +115,8 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
-  const denied = requireBearer(req, API_KEY);
-  if (denied) return denied;
+  const caller = salesKpiCaller(req);
+  if (caller instanceof NextResponse) return caller;
 
   const account = new URL(req.url).searchParams.get("account")?.trim();
   const sb = admin();
@@ -124,6 +125,8 @@ export async function GET(req: Request) {
     .select("account_key, account_name, platform, agent, activity_received_at")
     .order("account_key");
   if (account) q = q.eq("account_key", accountKey(account));
+  // A per-agent key sees only its own accounts.
+  if (caller.agent) q = q.eq("agent", caller.agent);
   const { data: streams, error } = await q;
   if (error) return fail(500, `Failed to load accounts: ${error.message}`);
 
