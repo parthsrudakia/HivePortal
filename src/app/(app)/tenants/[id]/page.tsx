@@ -190,6 +190,21 @@ export default async function TenantDetailPage({
 
   if (!tenant) notFound();
 
+  // Other names reconciliation has learned this tenant's deposits arrive under.
+  const { data: payerAliases, error: payerAliasesError } = await supabase
+    .from("tenant_payer_aliases")
+    .select("payer_key, display_name")
+    .eq("tenant_id", id)
+    .order("created_at", { ascending: true });
+  if (payerAliasesError) throw payerAliasesError;
+  const ownPayerKey = (tenant.pays_as?.trim() || tenant.full_name)
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+  const payerNames = (payerAliases ?? [])
+    .filter((a) => a.payer_key !== ownPayerKey)
+    .map((a) => a.display_name?.trim() || a.payer_key);
+
   const { data: emergency, error: emergencyError } = await supabase
     .from("emergency_contacts")
     .select("contact_name, relationship, contact_email, contact_phone, requested_at, submitted_at, expires_at")
@@ -398,6 +413,7 @@ export default async function TenantDetailPage({
           email={tenant.email}
           phone={tenant.phone}
           pays_as={tenant.pays_as}
+          payer_names={payerNames}
           notes={tenant.notes}
           age={tenant.age}
           gender={tenant.gender}

@@ -11,6 +11,8 @@ type Props = {
   email: string | null;
   phone: string | null;
   pays_as: string | null;
+  /** Other deposit names reconciliation has remembered for this tenant. */
+  payer_names: string[];
   notes: string | null;
   age: number | null;
   gender: string | null;
@@ -80,6 +82,21 @@ export function TenantInfo(props: Props) {
               </span>
             )}
           </dd>
+          {props.payer_names.length > 0 && (
+            <>
+              <dt className="text-muted">Also pays as</dt>
+              <dd className="col-span-2 text-ink">
+                <ul className="flex flex-col gap-1">
+                  {props.payer_names.map((name) => (
+                    <li key={name}>{name}</li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-xs text-muted">
+                  Remembered from reconciliation
+                </p>
+              </dd>
+            </>
+          )}
           <dt className="text-muted">Age</dt>
           <dd className="col-span-2 text-ink">{props.age ?? "—"}</dd>
           <dt className="text-muted">Gender</dt>
@@ -172,6 +189,11 @@ export function TenantInfo(props: Props) {
             placeholder="Leave blank to use the full name"
             className={fieldInput}
           />
+          {props.payer_names.length > 0 && (
+            <span className="text-xs text-muted">
+              Also matched in reconciliation: {props.payer_names.join(", ")}
+            </span>
+          )}
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1.5">
