@@ -20,14 +20,26 @@ export function refillMoney(prev: MoneyFields, auto: AutoMoney, rent: string): M
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
+const UNIT_PART_RE = /^(apt|apartment|unit|suite|ste|room|rm|fl|floor|#)\b|^#/i;
+
+/** The street line plus the apartment part of a saved address. */
+function streetAndUnit(address: string): string {
+  const parts = address.split(",").map((p) => p.trim());
+  const keep = parts.slice(0, 1);
+  if (parts[1] && UNIT_PART_RE.test(parts[1])) keep.push(parts[1]);
+  return norm(keep.join(", "));
+}
+
 /**
  * Whether a hand edit of the address keeps the picked unit: yes while the
- * text still starts with the unit's street line (adding the apartment, city,
- * state or zip). Rewriting the street means another unit, and the send saves
- * the typed address as the picked unit's agreement address, so the unit is
- * dropped then.
+ * text still starts with the unit's street line and apartment (adding or
+ * fixing the city, state or zip). Changing the street or the apartment means
+ * another unit, and the send saves the typed address as the picked unit's
+ * agreement address, so the unit is dropped then.
  */
 export function keepsUnit(typed: string, unitAddress: string | null | undefined): boolean {
-  const street = norm((unitAddress ?? "").split(",")[0]);
-  return street !== "" && norm(typed).startsWith(street);
+  const prefix = streetAndUnit(unitAddress ?? "");
+  if (!prefix) return false;
+  const text = norm(typed);
+  return text.startsWith(prefix) && (text.length === prefix.length || text[prefix.length] === ",");
 }

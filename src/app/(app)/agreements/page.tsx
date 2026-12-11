@@ -127,6 +127,9 @@ export default async function AgreementsPage() {
         "id, token, property_id, room_id, applicant_email, applicant_name, rent, security_deposit, status, expires_at, created_at, used_at, claimed_at, tenant_name, tenant_email, deposit_email_sent_at",
       )
       .or(`status.eq.sent,created_at.gte.${addDaysISO(todayISO(), -30)}`)
+      // Links the team sent. Website room picks aren't links anyone should
+      // copy or cancel; their agreements show in the tally like any other.
+      .eq("room_pick", false)
       .order("created_at", { ascending: false })
       .limit(100),
   ]);

@@ -39,16 +39,25 @@ describe("rent and deposit when the room changes", () => {
 
 describe("hand edits to the picked unit's address", () => {
   const unit = "628 Summit Ave, Apt 2105";
+  const full = "628 Summit Ave, Apt 2105, Jersey City, NJ 07306";
 
-  it("keeps the unit when the apartment, city, state or zip is added", () => {
+  it("keeps the unit when the city, state or zip is added or fixed", () => {
     expect(keepsUnit("628 Summit Ave, Apt 2105, Jersey City, NJ 07306", unit)).toBe(true);
     expect(keepsUnit("628  summit ave, Apt 2105 ", unit)).toBe(true);
-    expect(keepsUnit("628 Summit Ave", unit)).toBe(true);
+    expect(keepsUnit("628 Summit Ave, Apt 2105, Jersey City, NJ 07307", full)).toBe(true);
   });
 
-  it("drops the unit when the street is rewritten or no unit was picked", () => {
+  it("drops the unit when the apartment or street changes, or the apartment is cut off", () => {
+    expect(keepsUnit("628 Summit Ave, Apt 2106", unit)).toBe(false);
+    expect(keepsUnit("628 Summit Ave, Apt 21051", unit)).toBe(false);
+    expect(keepsUnit("628 Summit Ave, Apt 2106, Jersey City, NJ 07306", full)).toBe(false);
+    expect(keepsUnit("628 Summit Ave", unit)).toBe(false);
     expect(keepsUnit("161 Van Wagenen Ave, Apt 2105", unit)).toBe(false);
-    expect(keepsUnit("628 Summit", unit)).toBe(false);
     expect(keepsUnit("628 Summit Ave", undefined)).toBe(false);
+  });
+
+  it("works for a unit with no apartment part", () => {
+    expect(keepsUnit("12 Oak St, Hoboken, NJ", "12 Oak St")).toBe(true);
+    expect(keepsUnit("14 Oak St", "12 Oak St")).toBe(false);
   });
 });

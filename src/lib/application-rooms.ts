@@ -19,8 +19,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { todayISO } from "@/lib/date";
 import { composeFullAddress } from "@/lib/agreement-address";
+import { looksLikeNewYork } from "@/lib/ny-address";
 import {
+  CLAIM_STALE_MS,
   INVITE_DAYS,
+  adoptEarlierSend,
   completeInvite,
   isRealIsoDate,
   type ApiResult,
@@ -68,17 +71,22 @@ export type ApplicationRoom = {
   /** The address printed on the agreement. */
   address: string;
   rent: { base: number | null; services: number | null; total: number };
+  /** Security deposit: one month's total rent. */
+  deposit: number;
   /** Null or a past date means the room is available now. */
   available_from: string | null;
+  /** Pulled from Inventory and waiting for a tenant to be added ("Listings
+   *  to fill" on Add Tenant), as opposed to listed in Inventory. */
+  waiting_for_tenant: boolean;
 };
-
-// The city/state tail of an address: ", New York, NY 10005", ", Brooklyn, NY",
-// ", New York". Only the tail, so an NJ street named New York Ave passes.
-const NY_ADDRESS_TAIL_RE = /,\s*(?:new york|ny)(?:\s+\d{5}(?:-\d{4})?)?\s*$/i;
 
 // How long a signed agreement still holds a room the portal hasn't been told
 // about yet (no tenancy assigned): long enough for the team to book the move-in.
 const SIGNED_HOLD_DAYS = 120;
+// Room ids per query: keeps the PostgREST URL short however many rooms there are.
+const ID_CHUNK = 50;
+// PostgREST's default row cap per request.
+const PAGE = 1000;
 
 function money(v: number | string | null): number | null {
   if (v === null || v === undefined || v === "") return null;
@@ -90,39 +98,67 @@ function bareRoomNumber(v: string | null): string {
   return (v ?? "").trim().replace(/^room\s+/i, "");
 }
 
+/** Whether an address ends with a state (NJ or NY), i.e. carries its city part. */
+function hasStateTail(address: string): boolean {
+  const tail = address.split(",").slice(1).join(",");
+  return /\b(?:n\.?\s?j|n\.?\s?y|new jersey|new york)\b\.?/i.test(tail);
+}
+
+function chunks<T>(list: T[], size = ID_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+type Candidate = {
+  room: RoomRecord;
+  property: PropertyRecord | undefined;
+  address: { full_address: string; complete: boolean } | null;
+  /** A waiting-for-tenant room whose next tenant is already booked (an
+   *  upcoming tenancy, or an active one with no move-out date). */
+  filled: boolean;
+};
+
 /** Why a room can't get an automatic agreement, or null when it can. */
-function ineligibleReason(
-  room: RoomRecord,
-  property: PropertyRecord | undefined,
-  address: { full_address: string; complete: boolean } | null,
-  today: string,
-  taken = false,
-): string | null {
+function ineligibleReason(c: Candidate, today: string, taken = false): string | null {
+  const { room, property, address } = c;
   if (!property || property.archived_at) return "That room is no longer listed.";
   if (property.is_new_york) return "New York rooms get their agreement from the team.";
-  if (taken || room.pending_tenant || !inInventory(room.status, room.available_from, today)) {
-    return "That room is no longer available.";
-  }
+  // The rooms on offer: listed in Inventory, or pulled from Inventory and
+  // waiting for a tenant to be added (Listings to fill on Add Tenant).
+  const offered = room.pending_tenant ? !c.filled : inInventory(room.status, room.available_from, today);
+  if (taken || !offered) return "That room is no longer available.";
   if (!bareRoomNumber(room.room_number)) return "That room has no number in the portal yet.";
   const total = money(room.total_rent);
   if (!total || total <= 0) return "That room has no rent set in the portal.";
   if (!address || !address.complete) {
     return "That unit's address has no city and state on file, so the agreement would be incomplete.";
   }
-  // Belt and braces: a unit whose New York flag was never set must still
-  // never get the branded NJ agreement.
-  if (NY_ADDRESS_TAIL_RE.test(address.full_address)) {
+  // Belt and braces: a unit whose New York flag is wrong must still never get
+  // the branded NJ agreement.
+  if (looksLikeNewYork(address.full_address)) {
     return "New York rooms get their agreement from the team.";
   }
   return null;
 }
 
+type AgreementHoldRow = {
+  room_id: string;
+  status: string;
+  expires_at: string;
+  signed_at: string | null;
+  input: { leaseStartDate?: string; leaseEndDate?: string } | null;
+  assigned_tenancy_id: string | null;
+};
+
 /**
  * Rooms already spoken for, so a second applicant can't get an agreement for
- * the same room: an open application link (another application's), an
- * agreement still waiting for its signature, or a signed one for a move-in on
- * or after the date the room frees up (the next tenant, not booked into the
- * portal yet). The current tenant's own older agreement doesn't count.
+ * the same room: an open application link or room pick (another
+ * application's), an agreement still waiting for its signature, or a signed
+ * one for a tenancy that hasn't been booked into the portal yet: the next
+ * tenant of a room that frees up later, or, for a room free now, a lease that
+ * starts today or later or hasn't ended. The current tenant's own older
+ * agreement doesn't count. Only pass rooms that are otherwise eligible.
  */
 async function takenRoomIds(
   supabase: SupabaseClient,
@@ -133,103 +169,139 @@ async function takenRoomIds(
 ): Promise<Set<string>> {
   const taken = new Set<string>();
   if (rooms.length === 0) return taken;
-  const ids = rooms.map((r) => r.id);
   const nowIso = now.toISOString();
   const holdFrom = new Date(now.getTime() - SIGNED_HOLD_DAYS * 86_400_000).toISOString();
 
-  const [{ data: invites, error: iErr }, { data: agreements, error: aErr }] = await Promise.all([
-    supabase
-      .from("application_invites")
-      .select("id, room_id, status, expires_at")
-      .in("room_id", ids)
-      .eq("status", "sent")
-      .gt("expires_at", nowIso)
-      .returns<{ id: string; room_id: string; status: string; expires_at: string }[]>(),
-    supabase
-      .from("agreement_requests")
-      .select("room_id, status, expires_at, signed_at, input, assigned_tenancy_id")
-      .in("room_id", ids)
-      .in("status", ["pending", "signed"])
-      .returns<{
-        room_id: string;
-        status: string;
-        expires_at: string;
-        signed_at: string | null;
-        input: { leaseStartDate?: string } | null;
-        assigned_tenancy_id: string | null;
-      }[]>(),
-  ]);
-  if (iErr) throw new Error(`application_invites: ${iErr.message}`);
-  if (aErr) throw new Error(`agreement_requests: ${aErr.message}`);
+  const invites: { id: string; room_id: string }[] = [];
+  const agreements: AgreementHoldRow[] = [];
+  for (const ids of chunks(rooms.map((r) => r.id))) {
+    const [{ data: i, error: iErr }, { data: a, error: aErr }] = await Promise.all([
+      supabase
+        .from("application_invites")
+        .select("id, room_id")
+        .in("room_id", ids)
+        .eq("status", "sent")
+        .gt("expires_at", nowIso)
+        .returns<{ id: string; room_id: string }[]>(),
+      supabase
+        .from("agreement_requests")
+        .select("room_id, status, expires_at, signed_at, input, assigned_tenancy_id")
+        .in("room_id", ids)
+        .in("status", ["pending", "signed"])
+        .returns<AgreementHoldRow[]>(),
+    ]);
+    if (iErr) throw new Error(`application_invites: ${iErr.message}`);
+    if (aErr) throw new Error(`agreement_requests: ${aErr.message}`);
+    invites.push(...(i ?? []));
+    agreements.push(...(a ?? []));
+  }
 
-  for (const i of invites ?? []) {
+  for (const i of invites) {
     if (i.id !== exceptInviteId) taken.add(i.room_id);
   }
   const roomById = new Map(rooms.map((r) => [r.id, r]));
-  for (const a of agreements ?? []) {
+  for (const a of agreements) {
     const room = roomById.get(a.room_id);
     if (!room) continue;
     if (a.status === "pending") {
       if (a.expires_at > nowIso) taken.add(a.room_id);
       continue;
     }
-    // Signed: holds the room when it's for the next tenancy and that tenancy
-    // isn't in the portal yet (once it is, the room's own dates say it).
+    // Signed: holds the room only while that tenancy isn't in the portal yet
+    // (once it is, the room's own dates say it).
     if (a.assigned_tenancy_id || !a.signed_at || a.signed_at < holdFrom) continue;
-    const frees = room.available_from && room.available_from > today ? room.available_from : null;
     const start = a.input?.leaseStartDate ?? "";
-    if (frees ? start >= frees : start >= addDays(today, -SIGNED_HOLD_DAYS)) {
-      taken.add(a.room_id);
-    }
+    const end = a.input?.leaseEndDate ?? "";
+    const frees = room.available_from && room.available_from > today ? room.available_from : null;
+    const holds = frees ? start >= frees : start >= today || (end !== "" && end >= today);
+    if (holds) taken.add(a.room_id);
   }
   return taken;
 }
 
-function addDays(iso: string, days: number): string {
-  const d = new Date(`${iso}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
+type RoomFilter =
+  | { col: "id"; eq: string }
+  | { col: "pending_tenant"; eq: boolean }
+  | { col: "status"; in: string[] };
 
-type Candidate = {
-  room: RoomRecord;
-  property: PropertyRecord | undefined;
-  address: { full_address: string; complete: boolean } | null;
-};
+async function fetchRooms(supabase: SupabaseClient, filter: RoomFilter): Promise<RoomRecord[]> {
+  const out: RoomRecord[] = [];
+  for (let from = 0; ; from += PAGE) {
+    let q = supabase
+      .from("rooms")
+      .select(
+        "id, property_id, room_number, base_rent, bundle_fee, total_rent, status, available_from, pending_tenant",
+      );
+    q = "in" in filter ? q.in(filter.col, filter.in) : q.eq(filter.col, filter.eq);
+    const { data, error } = await q
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1)
+      .returns<RoomRecord[]>();
+    if (error) throw new Error(`rooms: ${error.message}`);
+    out.push(...(data ?? []));
+    if ((data ?? []).length < PAGE) return out;
+  }
+}
 
 async function loadCandidates(
   supabase: SupabaseClient,
   roomId?: string,
 ): Promise<Candidate[]> {
-  let roomQuery = supabase
-    .from("rooms")
-    .select(
-      "id, property_id, room_number, base_rent, bundle_fee, total_rent, status, available_from, pending_tenant",
-    );
-  roomQuery = roomId ? roomQuery.eq("id", roomId) : roomQuery.in("status", ["available", "occupied"]);
-  const { data: rooms, error } = await roomQuery.returns<RoomRecord[]>();
-  if (error) throw new Error(`rooms: ${error.message}`);
-  const list = rooms ?? [];
+  let list: RoomRecord[];
+  if (roomId) {
+    list = await fetchRooms(supabase, { col: "id", eq: roomId });
+  } else {
+    // Inventory rooms, plus rooms pulled from Inventory that are waiting for
+    // a tenant (whatever their status).
+    const [listed, waiting] = await Promise.all([
+      fetchRooms(supabase, { col: "status", in: ["available", "occupied"] }),
+      fetchRooms(supabase, { col: "pending_tenant", eq: true }),
+    ]);
+    const byId = new Map([...listed, ...waiting].map((r) => [r.id, r]));
+    list = [...byId.values()];
+  }
   if (list.length === 0) return [];
 
   const propertyIds = [...new Set(list.map((r) => r.property_id))];
-  const [{ data: properties, error: pErr }, { data: saved, error: aErr }] = await Promise.all([
-    supabase
-      .from("properties")
-      .select("id, building_name, street_address, unit_number, neighborhood, is_new_york, archived_at")
-      .in("id", propertyIds)
-      .returns<PropertyRecord[]>(),
-    supabase
-      .from("agreement_addresses")
-      .select("property_id, full_address")
-      .in("property_id", propertyIds)
-      .returns<{ property_id: string; full_address: string }[]>(),
-  ]);
-  if (pErr) throw new Error(`properties: ${pErr.message}`);
-  if (aErr) throw new Error(`agreement_addresses: ${aErr.message}`);
+  const waitingIds = list.filter((r) => r.pending_tenant).map((r) => r.id);
+  const properties: PropertyRecord[] = [];
+  const saved: { property_id: string; full_address: string }[] = [];
+  const filledIds = new Set<string>();
+  for (const ids of chunks(propertyIds)) {
+    const [{ data: p, error: pErr }, { data: a, error: aErr }] = await Promise.all([
+      supabase
+        .from("properties")
+        .select("id, building_name, street_address, unit_number, neighborhood, is_new_york, archived_at")
+        .in("id", ids)
+        .returns<PropertyRecord[]>(),
+      supabase
+        .from("agreement_addresses")
+        .select("property_id, full_address")
+        .in("property_id", ids)
+        .returns<{ property_id: string; full_address: string }[]>(),
+    ]);
+    if (pErr) throw new Error(`properties: ${pErr.message}`);
+    if (aErr) throw new Error(`agreement_addresses: ${aErr.message}`);
+    properties.push(...(p ?? []));
+    saved.push(...(a ?? []));
+  }
+  // Same rule as Listings to fill on Add Tenant: a waiting room whose
+  // replacement tenant is already in place is filled.
+  for (const ids of chunks(waitingIds)) {
+    const { data, error } = await supabase
+      .from("tenancies")
+      .select("room_id, status, move_out_date")
+      .in("room_id", ids)
+      .in("status", ["upcoming", "active"])
+      .returns<{ room_id: string; status: string; move_out_date: string | null }[]>();
+    if (error) throw new Error(`tenancies: ${error.message}`);
+    for (const t of data ?? []) {
+      if (t.status === "upcoming" || !t.move_out_date) filledIds.add(t.room_id);
+    }
+  }
 
-  const propertyById = new Map((properties ?? []).map((p) => [p.id, p]));
-  const savedById = new Map((saved ?? []).map((a) => [a.property_id, a.full_address]));
+  const propertyById = new Map(properties.map((p) => [p.id, p]));
+  const savedById = new Map(saved.map((a) => [a.property_id, a.full_address]));
   return list.map((room) => {
     const property = propertyById.get(room.property_id);
     let address: Candidate["address"] = null;
@@ -238,16 +310,20 @@ async function loadCandidates(
       // confirmed on an earlier agreement, else the composed one.
       const savedAddress = savedById.get(property.id);
       const composed = composeFullAddress(property);
+      // A saved address counts only with a state in it: one saved without
+      // its city and state (a trimmed hand edit) would print an incomplete
+      // agreement.
       address = savedAddress
-        ? { full_address: savedAddress, complete: true }
+        ? { full_address: savedAddress, complete: hasStateTail(savedAddress) }
         : { full_address: composed.full_address, complete: !composed.needs_city_state };
     }
-    return { room, property, address };
+    return { room, property, address, filled: filledIds.has(room.id) };
   });
 }
 
 function toApplicationRoom(c: Candidate): ApplicationRoom {
   const p = c.property!;
+  const total = money(c.room.total_rent)!;
   return {
     room_id: c.room.id,
     property_id: p.id,
@@ -260,26 +336,29 @@ function toApplicationRoom(c: Candidate): ApplicationRoom {
     rent: {
       base: money(c.room.base_rent),
       services: money(c.room.bundle_fee),
-      total: money(c.room.total_rent)!,
+      total,
     },
+    deposit: total,
     available_from: c.room.available_from,
+    waiting_for_tenant: c.room.pending_tenant === true,
   };
 }
 
 /**
- * Every room that can get an automatic agreement right now: in inventory, New
- * Jersey, numbered, priced, and with a complete address. Sorted by building,
- * unit and room.
+ * Every room that can get an automatic agreement right now: in Inventory or
+ * waiting for a tenant to be added, New Jersey, numbered, priced, with a
+ * complete address, and not already spoken for. Sorted by building, unit and
+ * room.
  */
 export async function listApplicationRooms(
   supabase: SupabaseClient,
   today: string = todayISO(),
   now: Date = new Date(),
 ): Promise<ApplicationRoom[]> {
-  const candidates = await loadCandidates(supabase);
-  const taken = await takenRoomIds(supabase, candidates.map((c) => c.room), now, today);
-  return candidates
-    .filter((c) => ineligibleReason(c.room, c.property, c.address, today, taken.has(c.room.id)) === null)
+  const eligible = (await loadCandidates(supabase)).filter((c) => ineligibleReason(c, today) === null);
+  const taken = await takenRoomIds(supabase, eligible.map((c) => c.room), now, today);
+  return eligible
+    .filter((c) => !taken.has(c.room.id))
     .map(toApplicationRoom)
     .sort((a, b) =>
       (a.building_name ?? a.street_address).localeCompare(b.building_name ?? b.street_address) ||
@@ -328,6 +407,7 @@ type ExistingInvite = {
   room_id: string;
   status: string;
   claimed_at: string | null;
+  applicant_email: string;
 };
 
 function shortDate(iso: string): string {
@@ -350,10 +430,32 @@ export function isRoomApplicationBody(body: unknown): boolean {
   return !hasToken && typeof roomId === "string" && roomId.trim() !== "";
 }
 
+const unavailable = (error: string): ApiResult => ({
+  httpStatus: 503,
+  body: { ok: false, status: "unavailable", error },
+});
+const roomGone = (error = "That room is no longer available."): ApiResult => ({
+  httpStatus: 400,
+  body: { ok: false, status: "room_unavailable", error },
+});
+const isUniqueViolation = (e: { code?: string; message?: string } | null) =>
+  !!e && (e.code === "23505" || /duplicate key/i.test(e.message ?? ""));
+
 /**
  * POST /api/applications/complete with a room_id instead of an invite token.
  * Rent and deposit come from the room, never from the website. Idempotent
  * per website application, like the invite path.
+ *
+ * The application's invite (room_pick) is found by website_application_id:
+ * - agreement sent (used): a repeat answers already_sent; another room is refused;
+ * - a send under way (claimed, fresh): same room goes to the invite path,
+ *   another room gets a retryable 409;
+ * - a send that died (claimed, stale): an agreement that went out is adopted,
+ *   otherwise the claim is released and the application continues as unsent;
+ * - never sent (open, or freed after a failed send): the room picked now is
+ *   checked again and the invite is pointed at it.
+ * Only one open room pick can hold a room (unique index), so two
+ * applications can't both get the same room. A failed send frees the room.
  */
 export async function completeRoomApplication(
   supabase: SupabaseClient,
@@ -378,70 +480,99 @@ export async function completeRoomApplication(
   const forward = (token: string) => completeInvite(supabase, { ...applicant, token }, deps);
 
   const findExisting = async () => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("application_invites")
-      .select("id, token, room_id, status, claimed_at")
+      .select("id, token, room_id, status, claimed_at, applicant_email")
       .eq("website_application_id", applicant.website_application_id)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle<ExistingInvite>();
-    return data;
+    return { invite: data ?? null, error };
   };
 
-  // A retry for this application. Once an agreement went out (used), or a send
-  // is under way or died mid-send (claimed), the invite path answers: it says
-  // already_sent, in_progress, or finishes the send without sending twice.
-  const existing = await findExisting();
-  if (existing && (existing.status === "used" || existing.claimed_at)) {
-    if (existing.room_id !== roomId) {
-      return existing.status === "used"
-        ? {
-            httpStatus: 400,
-            body: {
-              ok: false,
-              status: "invalid_request",
-              error: "This application already has an agreement for a different room.",
-            },
-          }
-        : {
-            httpStatus: 409,
-            body: {
-              ok: false,
-              status: "in_progress",
-              error: "This application's agreement is being sent for a different room.",
-            },
-          };
+  // After a send that failed, free the room for other applicants; a retry
+  // for this application re-checks the room and reopens the invite.
+  const freeOnFailure = async (inviteId: string, result: ApiResult): Promise<ApiResult> => {
+    if (result.body.status === "send_failed") {
+      await supabase
+        .from("application_invites")
+        .update({ status: "expired" })
+        .eq("id", inviteId)
+        .eq("status", "sent")
+        .is("claimed_at", null);
     }
-    return forward(existing.token);
+    return result;
+  };
+
+  const lookup = await findExisting();
+  if (lookup.error) {
+    console.error(`[application-rooms] invite lookup failed: ${lookup.error.message}`);
+    return unavailable("Couldn't look up the application. Try again.");
   }
-  if (existing && existing.status === "cancelled") return forward(existing.token);
+  const existing = lookup.invite;
+  const otherRoom = (sent: boolean): ApiResult =>
+    sent
+      ? {
+          httpStatus: 400,
+          body: {
+            ok: false,
+            status: "invalid_request",
+            error: "This application already has an agreement for a different room.",
+          },
+        }
+      : {
+          httpStatus: 409,
+          body: {
+            ok: false,
+            status: "in_progress",
+            error: "This application's agreement is being sent for a different room.",
+          },
+        };
+
+  if (existing) {
+    if (existing.status === "used") {
+      return existing.room_id === roomId ? forward(existing.token) : otherRoom(true);
+    }
+    if (existing.status === "cancelled") return forward(existing.token);
+    if (existing.claimed_at) {
+      const stale = existing.claimed_at < new Date(now.getTime() - CLAIM_STALE_MS).toISOString();
+      if (!stale) return existing.room_id === roomId ? forward(existing.token) : otherRoom(false);
+      // The earlier attempt died. If its agreement went out, that's the
+      // application's agreement; otherwise release the claim and carry on.
+      let adopted: string | null;
+      try {
+        adopted = await adoptEarlierSend(supabase, existing);
+      } catch (err) {
+        console.error("[application-rooms] stale claim check failed:", err);
+        return unavailable("Couldn't look up the application. Try again.");
+      }
+      if (adopted) return existing.room_id === roomId ? forward(existing.token) : otherRoom(true);
+      await supabase
+        .from("application_invites")
+        .update({ claimed_at: null })
+        .eq("id", existing.id)
+        .eq("claimed_at", existing.claimed_at);
+    }
+  }
 
   // First call, or an earlier attempt that never sent anything: check the
   // room now, whichever room it is.
   let candidate: Candidate | undefined;
-  let taken: Set<string>;
+  let taken = false;
   try {
     candidate = (await loadCandidates(supabase, roomId))[0];
-    taken = candidate
-      ? await takenRoomIds(supabase, [candidate.room], now, today, existing?.id)
-      : new Set();
+    if (candidate && ineligibleReason(candidate, today) === null) {
+      taken = (await takenRoomIds(supabase, [candidate.room], now, today, existing?.id)).has(roomId);
+    }
   } catch (err) {
     console.error("[application-rooms] room lookup failed:", err);
-    return { httpStatus: 503, body: { ok: false, status: "unavailable", error: "Room lookup failed." } };
+    return unavailable("Room lookup failed.");
   }
   if (!candidate) {
     return { httpStatus: 404, body: { ok: false, status: "not_found", error: "That room isn't in the portal." } };
   }
-  const reason = ineligibleReason(
-    candidate.room,
-    candidate.property,
-    candidate.address,
-    today,
-    taken.has(candidate.room.id),
-  );
-  if (reason) {
-    return { httpStatus: 400, body: { ok: false, status: "room_unavailable", error: reason } };
-  }
+  const reason = ineligibleReason(candidate, today, taken);
+  if (reason) return roomGone(reason);
 
   const dateError = (error: string): ApiResult => ({
     httpStatus: 400,
@@ -471,40 +602,65 @@ export async function completeRoomApplication(
     // One month's rent (Vinny, 6 Dec 2026).
     security_deposit: total,
     status: "sent",
+    room_pick: true,
     expires_at: new Date(now.getTime() + INVITE_DAYS * 86_400_000).toISOString(),
   };
 
+  // A room pick that died long ago (past its expiry, never sent) mustn't
+  // hold the room forever: the unique index ignores expiry.
+  await supabase
+    .from("application_invites")
+    .update({ status: "expired" })
+    .eq("room_id", roomId)
+    .eq("room_pick", true)
+    .eq("status", "sent")
+    .lt("expires_at", now.toISOString());
+
   if (existing) {
     // Nothing was sent on it: point it at the room picked now (the first room
-    // may have been taken meanwhile). Only while still unclaimed; if a
-    // concurrent call claimed it in between, the invite path answers.
-    await supabase
+    // may have been taken meanwhile).
+    const { data: moved, error: moveError } = await supabase
       .from("application_invites")
       .update(terms)
       .eq("id", existing.id)
-      .eq("status", "sent")
-      .is("claimed_at", null);
-    return forward(existing.token);
+      .in("status", ["sent", "expired"])
+      .is("claimed_at", null)
+      .is("agreement_request_id", null)
+      .select("id")
+      .maybeSingle<{ id: string }>();
+    if (moveError) {
+      if (isUniqueViolation(moveError)) return roomGone();
+      console.error(`[application-rooms] invite update failed: ${moveError.message}`);
+      return unavailable("Couldn't record the application. Try again.");
+    }
+    if (!moved) {
+      // Claimed or sent by a concurrent call in between.
+      return {
+        httpStatus: 409,
+        body: { ok: false, status: "in_progress", error: "This application is being completed right now." },
+      };
+    }
+    return freeOnFailure(existing.id, await forward(existing.token));
   }
 
   const token = roomApplicationToken(applicant.website_application_id);
-  const { error: insertError } = await supabase.from("application_invites").insert({
-    token,
-    website_application_id: applicant.website_application_id,
-    ...terms,
-  });
+  const { data: created, error: insertError } = await supabase
+    .from("application_invites")
+    .insert({ token, website_application_id: applicant.website_application_id, ...terms })
+    .select("id")
+    .single<{ id: string }>();
   if (insertError) {
     // A concurrent call for the same application made it first (unique
-    // token): carry on with that one.
+    // token): carry on with that one. Otherwise another application holds
+    // the room (unique open room pick).
     const raced = await findExisting();
-    if (!raced) {
-      console.error(`[application-rooms] invite insert failed: ${insertError.message}`);
-      return {
-        httpStatus: 503,
-        body: { ok: false, status: "unavailable", error: "Couldn't record the application." },
-      };
+    if (raced.error) return unavailable("Couldn't record the application. Try again.");
+    if (raced.invite) {
+      return raced.invite.room_id === roomId ? forward(raced.invite.token) : otherRoom(false);
     }
-    return forward(raced.token);
+    if (isUniqueViolation(insertError)) return roomGone();
+    console.error(`[application-rooms] invite insert failed: ${insertError.message}`);
+    return unavailable("Couldn't record the application.");
   }
-  return forward(token);
+  return freeOnFailure(created.id, await forward(token));
 }

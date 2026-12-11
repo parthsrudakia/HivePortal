@@ -9,6 +9,7 @@ import {
 } from "@/lib/agreement-pdf";
 import { createApplicationInvite, sendAgreementToTenant } from "./actions";
 import { keepsUnit, refillMoney } from "./form-logic";
+import { NY_MISMATCH_ERROR, looksLikeNewYork } from "@/lib/ny-address";
 
 export type TenancyPrefill = {
   id: string;
@@ -130,6 +131,10 @@ export function AgreementGenerator({
   const selectedProperty = propertyOptions.find((p) => p.id === propertyId) ?? null;
   // New York or not comes from the unit, never from a choice on the form.
   const inNewYork = selectedProperty ? selectedProperty.isNewYork : null;
+  // A unit set as New Jersey whose address reads New York would go out
+  // branded from Outlook: block until the unit's setting is fixed.
+  const nyMismatch =
+    selectedProperty !== null && !selectedProperty.isNewYork && looksLikeNewYork(form.propertyAddress);
 
   const propertyMatches = useMemo(() => {
     const tokens = form.propertyAddress
@@ -232,6 +237,10 @@ export function AgreementGenerator({
   };
 
   const validate = (): boolean => {
+    if (nyMismatch) {
+      toast.error(NY_MISMATCH_ERROR);
+      return false;
+    }
     if (!propertyId) {
       toast.error("Pick the unit from the list first.");
       return false;
@@ -304,6 +313,10 @@ export function AgreementGenerator({
     }
     if (selectedProperty.isNewYork) {
       toast.error("New York units don't get application links: send the agreement instead.");
+      return;
+    }
+    if (nyMismatch) {
+      toast.error(NY_MISMATCH_ERROR);
       return;
     }
     if (!recipientEmail.trim()) {
@@ -455,7 +468,9 @@ export function AgreementGenerator({
             )}
             {selectedProperty ? (
               <span className="text-[11px] text-muted">
-                {selectedProperty.isNewYork ? (
+                {nyMismatch ? (
+                  <strong className="text-red-700">{NY_MISMATCH_ERROR}</strong>
+                ) : selectedProperty.isNewYork ? (
                   <>
                     <strong className="text-ink">New York unit:</strong> the
                     agreement is plain (no letterhead) and is emailed from the

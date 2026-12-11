@@ -12,6 +12,7 @@ import {
 } from "@/lib/agreement-send";
 import { assertSection } from "@/lib/section-access";
 import { cancelInvite, createInvite } from "@/lib/application-invites";
+import { NY_MISMATCH_ERROR, looksLikeNewYork } from "@/lib/ny-address";
 import { zUuidArray } from "@/lib/validation";
 
 // Matches the pad's client-side cap; a real signature PNG is a few KB.
@@ -141,6 +142,11 @@ export async function sendAgreementToTenant(
     return { ok: false, error: "Couldn't load the unit. Try again in a moment." };
   }
   if (!property) return { ok: false, error: "That unit isn't in the portal." };
+  // The unit's flag picks the branding; an address in New York on a unit set
+  // as New Jersey would go out branded from Outlook, so stop and have it fixed.
+  if (!property.is_new_york && looksLikeNewYork(payload.propertyAddress)) {
+    return { ok: false, error: NY_MISMATCH_ERROR };
+  }
   if (payload.roomId && !UUID_RE.test(payload.roomId)) {
     return { ok: false, error: "Invalid room id." };
   }
