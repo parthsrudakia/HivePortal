@@ -7,7 +7,9 @@ import {
   buildAgreementPdf,
   agreementFilename,
 } from "@/lib/agreement-pdf";
-import { sendAgreementToTenant } from "./actions";
+import { createApplicationInvite, sendAgreementToTenant } from "./actions";
+import { keepsUnit, refillMoney } from "./form-logic";
+import { NY_MISMATCH_ERROR, looksLikeNewYork } from "@/lib/ny-address";
 
 export type TenancyPrefill = {
   id: string;
@@ -30,10 +32,29 @@ export type PropertyOption = {
   id: string;
   label: string;
   address: string;
+  /** From the unit itself: New York goes out plain from the personal Gmail,
+   *  everything else branded from Outlook with the letterhead. */
   isNewYork: boolean;
-  /** The property's numbered rooms — the agreement must name one of them. */
-  rooms: { id: string; roomNumber: string }[];
+  /** Retired units still get agreements, but no application links. */
+  archived: boolean;
+  /** The property's numbered rooms — the agreement must name one of them.
+   *  totalRent (base + services) prefills the rent and the deposit. */
+  rooms: { id: string; roomNumber: string; totalRent: number | null }[];
 };
+
+function moneyText(n: number | null | undefined): string {
+  if (n == null) return "";
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+}
+
+async function copyLink(url: string) {
+  try {
+    await navigator.clipboard.writeText(url);
+    toast.success("Link copied.");
+  } catch {
+    toast.error("Couldn't copy. Select the link and copy it by hand.");
+  }
+}
 
 const fieldLabel = "text-xs font-medium uppercase tracking-wide text-muted";
 const fieldInput =
@@ -89,13 +110,15 @@ export function AgreementGenerator({
   const [selectedPrefill, setSelectedPrefill] = useState("");
   const [showCalculator, setShowCalculator] = useState(false);
   const [recipientEmail, setRecipientEmail] = useState("");
-  // Must be set before sending — pre-chosen from the property record when a
-  // unit or tenant is picked, otherwise left for the user to choose.
-  const [inNewYork, setInNewYork] = useState<boolean | null>(null);
   const [coverNote, setCoverNote] = useState("");
   const [sending, setSending] = useState(false);
-  // Set only by picking from the property dropdown (or a prefill); cleared as
-  // soon as the address text is hand-edited so the server re-matches it.
+  const [sendingLink, setSendingLink] = useState(false);
+  const [lastLinkUrl, setLastLinkUrl] = useState<string | null>(null);
+  // The rent and deposit a picked room filled in, so picking another room
+  // replaces them but never overwrites amounts typed by hand.
+  const [autoMoney, setAutoMoney] = useState<{ rent: string; deposit: string } | null>(null);
+  // Set by picking from the property dropdown (or a prefill). A hand edit
+  // keeps it while the street line is unchanged (see keepsUnit).
   const [propertyId, setPropertyId] = useState("");
   // Set when the room is picked from the property's room list; cleared when
   // the room is typed or the property changes so the server re-matches it.
@@ -105,7 +128,13 @@ export function AgreementGenerator({
   const set = (field: keyof FormState) => (value: string) =>
     setForm((prev) => ({ ...prev, [field]: value }));
 
-  const selected = prefills.find((p) => p.id === selectedPrefill);
+  const selectedProperty = propertyOptions.find((p) => p.id === propertyId) ?? null;
+  // New York or not comes from the unit, never from a choice on the form.
+  const inNewYork = selectedProperty ? selectedProperty.isNewYork : null;
+  // A unit set as New Jersey whose address reads New York would go out
+  // branded from Outlook: block until the unit's setting is fixed.
+  const nyMismatch =
+    selectedProperty !== null && !selectedProperty.isNewYork && looksLikeNewYork(form.propertyAddress);
 
   const propertyMatches = useMemo(() => {
     const tokens = form.propertyAddress
@@ -126,16 +155,28 @@ export function AgreementGenerator({
     [propertyId, propertyOptions],
   );
 
+  // Rent defaults to the room's total (base + services) and the deposit to
+  // one month's rent; both stay editable. Amounts typed by hand are never
+  // touched; amounts a previous room filled in are replaced, or cleared when
+  // the new room has no rent, so another room's price can't go out.
+  const fillMoney = (room: PropertyOption["rooms"][number] | undefined) => {
+    const rent = moneyText(room?.totalRent);
+    setForm((prev) => ({ ...prev, ...refillMoney(prev, autoMoney, rent) }));
+    setAutoMoney(rent ? { rent, deposit: rent } : null);
+  };
+
   const pickProperty = (p: PropertyOption) => {
     // A different unit has different rooms — never carry a room across.
+    const only = p.rooms.length === 1 ? p.rooms[0] : undefined;
     setForm((prev) => ({
       ...prev,
       propertyAddress: p.address,
-      roomNumber: p.rooms.length === 1 ? p.rooms[0].roomNumber : "",
+      roomNumber: only?.roomNumber ?? "",
     }));
     setPropertyId(p.id);
-    setRoomId(p.rooms.length === 1 ? p.rooms[0].id : "");
-    setInNewYork(p.isNewYork);
+    setRoomId(only?.id ?? "");
+    // A new unit: its single room's rent, or clear what the last room filled in.
+    fillMoney(only);
     setShowProperties(false);
   };
 
@@ -143,6 +184,7 @@ export function AgreementGenerator({
     const room = roomOptions.find((r) => r.id === id);
     setRoomId(room?.id ?? "");
     setForm((prev) => ({ ...prev, roomNumber: room?.roomNumber ?? "" }));
+    fillMoney(room);
   };
 
   const applyPrefill = (id: string) => {
@@ -163,7 +205,7 @@ export function AgreementGenerator({
     setPropertyId(p.propertyId);
     setRoomId(p.roomId);
     setRecipientEmail(p.tenantEmail);
-    setInNewYork(p.isNewYork);
+    setAutoMoney(null);
   };
 
   const proration = useMemo(() => {
@@ -195,6 +237,14 @@ export function AgreementGenerator({
   };
 
   const validate = (): boolean => {
+    if (nyMismatch) {
+      toast.error(NY_MISMATCH_ERROR);
+      return false;
+    }
+    if (!propertyId) {
+      toast.error("Pick the unit from the list first.");
+      return false;
+    }
     const gap = missing();
     if (gap) {
       toast.error(`Fill in the ${gap} first.`);
@@ -213,10 +263,6 @@ export function AgreementGenerator({
       toast.error("Fill in the tenant's email first.");
       return;
     }
-    if (inNewYork === null) {
-      toast.error("Choose New York or non-New York branding.");
-      return;
-    }
     setSending(true);
     try {
       const res = await sendAgreementToTenant({
@@ -232,8 +278,7 @@ export function AgreementGenerator({
         agreementDate: form.agreementDate,
         proRateRent: form.proRateRent.trim() || undefined,
         recipientEmail: recipientEmail.trim(),
-        inNewYork,
-        propertyId: propertyId || undefined,
+        propertyId,
         note: coverNote.trim() || undefined,
       });
       if (res.ok) {
@@ -259,8 +304,53 @@ export function AgreementGenerator({
     }
   };
 
-  const generate = (includeLetterhead: boolean) => {
-    if (!validate()) return;
+  // The applicant fills in their own name and dates on hiveny.com; the room,
+  // rent and deposit come from here.
+  const sendLink = async () => {
+    if (!selectedProperty || !roomId) {
+      toast.error("Pick the unit and the room from the lists first.");
+      return;
+    }
+    if (selectedProperty.isNewYork) {
+      toast.error("New York units don't get application links: send the agreement instead.");
+      return;
+    }
+    if (nyMismatch) {
+      toast.error(NY_MISMATCH_ERROR);
+      return;
+    }
+    if (!recipientEmail.trim()) {
+      toast.error("Fill in the applicant's email first.");
+      return;
+    }
+    if (!form.rent.trim() || !form.securityDeposit.trim()) {
+      toast.error("Fill in the monthly rent and the security deposit first.");
+      return;
+    }
+    setSendingLink(true);
+    try {
+      const res = await createApplicationInvite({
+        propertyId: selectedProperty.id,
+        roomId,
+        applicantEmail: recipientEmail.trim(),
+        applicantName: form.tenantName.trim(),
+        rent: form.rent.trim(),
+        securityDeposit: form.securityDeposit.trim(),
+      });
+      if (res.ok && res.url) {
+        toast.success(`Application link sent to ${recipientEmail.trim()}.`);
+        setLastLinkUrl(res.url);
+      } else {
+        toast.error(res.error ?? "Couldn't send the link.");
+      }
+    } finally {
+      setSendingLink(false);
+    }
+  };
+
+  const generate = () => {
+    if (!validate() || inNewYork === null) return;
+    const includeLetterhead = !inNewYork;
     try {
       const pdf = buildAgreementPdf({
         tenantName: form.tenantName.trim(),
@@ -306,18 +396,6 @@ export function AgreementGenerator({
             </option>
           ))}
         </select>
-        {selected && (
-          <p className="mt-2 text-xs text-muted">
-            {selected.isNewYork ? (
-              <>
-                This unit is in <strong className="text-ink">New York</strong>{" "}
-                — use the plain PDF (no letterhead).
-              </>
-            ) : (
-              <>This unit is outside New York — use the letterhead PDF.</>
-            )}
-          </p>
-        )}
       </section>
 
       <section className="rounded-2xl bg-white p-6 shadow-sm">
@@ -350,9 +428,16 @@ export function AgreementGenerator({
               type="text"
               value={form.propertyAddress}
               onChange={(e) => {
-                set("propertyAddress")(e.target.value);
-                setPropertyId("");
-                setRoomId("");
+                const text = e.target.value;
+                set("propertyAddress")(text);
+                // Adding to the picked unit's address (e.g. the city and
+                // state it's missing) keeps the unit; rewriting the street
+                // line means searching for another one.
+                if (!keepsUnit(text, selectedProperty?.address)) {
+                  setPropertyId("");
+                  setRoomId("");
+                  fillMoney(undefined);
+                }
                 setShowProperties(true);
               }}
               onFocus={() => setShowProperties(true)}
@@ -381,10 +466,30 @@ export function AgreementGenerator({
                 ))}
               </ul>
             )}
-            <span className="text-[11px] text-muted">
-              Agreements only go out for properties already in the portal —
-              pick one from the list.
-            </span>
+            {selectedProperty ? (
+              <span className="text-[11px] text-muted">
+                {nyMismatch ? (
+                  <strong className="text-red-700">{NY_MISMATCH_ERROR}</strong>
+                ) : selectedProperty.isNewYork ? (
+                  <>
+                    <strong className="text-ink">New York unit:</strong> the
+                    agreement is plain (no letterhead) and is emailed from the
+                    personal Gmail. No application links.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-ink">Outside New York:</strong> the
+                    agreement has the Hive letterhead and is emailed from the
+                    Outlook work account.
+                  </>
+                )}
+              </span>
+            ) : (
+              <span className="text-[11px] text-muted">
+                Agreements only go out for properties already in the portal —
+                pick one from the list. New York or not comes from the unit.
+              </span>
+            )}
           </div>
           <label className="flex flex-col gap-1.5">
             <span className={fieldLabel}>Room *</span>
@@ -416,8 +521,18 @@ export function AgreementGenerator({
             <span className="text-[11px] text-muted">
               {propertyId && roomOptions.length === 0
                 ? "This property has no numbered rooms yet — number them on the property page first."
-                : "The agreement names this room; it must be one of the property's rooms."}
+                : "The agreement names this room. Picking it fills in its rent and a one-month deposit."}
             </span>
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className={fieldLabel}>Tenant / applicant email *</span>
+            <input
+              type="email"
+              value={recipientEmail}
+              onChange={(e) => setRecipientEmail(e.target.value)}
+              placeholder="tenant@example.com"
+              className={fieldInput}
+            />
           </label>
         </div>
 
@@ -538,121 +653,85 @@ export function AgreementGenerator({
           </label>
         </div>
 
-        <div className="mt-6 border-t border-stone/50 pt-6">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => generate(true)}
-              className="rounded-full bg-accent px-6 py-3 text-sm font-medium uppercase tracking-wide text-white transition hover:bg-accent-dark"
-            >
-              Download with letterhead
-            </button>
-            <button
-              type="button"
-              onClick={() => generate(false)}
-              className="rounded-full border border-ink px-6 py-3 text-sm font-medium uppercase tracking-wide text-ink transition hover:bg-warm"
-            >
-              Download plain (New York)
-            </button>
-          </div>
-          <p className="mt-3 text-center text-xs text-muted">
-            Downloads are generated in your browser and are unsigned — nothing
-            leaves the portal.
-          </p>
-        </div>
+        <label className="mt-4 flex flex-col gap-1.5">
+          <span className={fieldLabel}>Note in the agreement email (optional)</span>
+          <textarea
+            value={coverNote}
+            onChange={(e) => setCoverNote(e.target.value)}
+            maxLength={1000}
+            rows={2}
+            placeholder="e.g. The earlier agreement was sent by mistake — this one replaces it."
+            className={fieldInput}
+          />
+          <span className="text-xs text-muted">
+            Only for Send agreement — not stored, not in the PDF, and not
+            repeated if you resend.
+          </span>
+        </label>
 
         <div className="mt-6 border-t border-stone/50 pt-6">
-          <h3 className="text-sm font-medium uppercase tracking-wide text-muted">
-            Email to tenant for signing
-          </h3>
-          <p className="mt-1 text-xs text-muted">
-            Sends the agreement — pre-signed by you — with a 48-hour online
-            signing link, and adds the tenant to the signing tally above.
-          </p>
-          <div className="mt-4 grid items-end gap-4 sm:grid-cols-[1fr_auto_auto]">
-            <label className="flex flex-col gap-1.5">
-              <span className={fieldLabel}>Tenant email *</span>
-              <input
-                type="email"
-                value={recipientEmail}
-                onChange={(e) => setRecipientEmail(e.target.value)}
-                placeholder="tenant@example.com"
-                className={fieldInput}
-              />
-            </label>
-            <div className="flex flex-col gap-1.5">
-              <span className={fieldLabel}>Branding *</span>
-              <div
-                role="radiogroup"
-                aria-label="Branding"
-                className="flex rounded-full border border-stone bg-white p-1"
-              >
-                {[
-                  { value: true, label: "New York" },
-                  { value: false, label: "Non-New York" },
-                ].map((opt) => (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    role="radio"
-                    aria-checked={inNewYork === opt.value}
-                    onClick={() => setInNewYork(opt.value)}
-                    className={`rounded-full px-4 py-1.5 text-sm transition ${
-                      inNewYork === opt.value
-                        ? "bg-ink text-white"
-                        : "text-ink hover:bg-warm"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={generate}
+              className="rounded-full border border-ink px-6 py-3 text-sm font-medium uppercase tracking-wide text-ink transition hover:bg-warm"
+            >
+              Download PDF
+            </button>
+            <button
+              type="button"
+              onClick={sendLink}
+              disabled={sendingLink || selectedProperty?.isNewYork === true || selectedProperty?.archived === true}
+              aria-busy={sendingLink}
+              className="rounded-full bg-accent px-6 py-3 text-sm font-medium uppercase tracking-wide text-white transition hover:bg-accent-dark disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {sendingLink ? "Sending…" : "Send application link"}
+            </button>
             <button
               type="button"
               onClick={send}
-              disabled={sending || !hasOperatorSignature || inNewYork === null}
+              disabled={sending || !hasOperatorSignature}
+              aria-busy={sending}
               className="rounded-full bg-ink px-6 py-3 text-sm font-medium uppercase tracking-wide text-white transition hover:bg-accent-dark disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {sending ? "Sending…" : "Send to tenant"}
+              {sending ? "Sending…" : "Send agreement"}
             </button>
           </div>
-          <label className="mt-4 flex flex-col gap-1.5">
-            <span className={fieldLabel}>Note in the cover email (optional)</span>
-            <textarea
-              value={coverNote}
-              onChange={(e) => setCoverNote(e.target.value)}
-              maxLength={1000}
-              rows={2}
-              placeholder="e.g. The earlier agreement was sent by mistake — this one replaces it."
-              className={fieldInput}
-            />
-            <span className="text-xs text-muted">
-              Email only — not stored, not in the PDF, and not repeated if you
-              resend.
-            </span>
-          </label>
-          <p className="mt-3 text-xs text-muted">
-            {hasOperatorSignature ? (
-              inNewYork === null ? (
-                <span className="text-amber-800">
-                  Choose New York or Non-New York before sending.
-                </span>
-              ) : inNewYork ? (
-                <>
-                  New York: sent plain from the personal Gmail, no letterhead or
-                  branding.
-                </>
-              ) : (
-                <>Sent branded from the Outlook work account, with letterhead.</>
-              )
-            ) : (
-              <span className="text-amber-800">
-                Draw your signature at the top of this page first — sending is
-                disabled until it&rsquo;s on file.
-              </span>
-            )}
-          </p>
+          {lastLinkUrl && (
+            <p className="mt-3 flex min-w-0 items-center justify-center gap-2 text-xs text-muted">
+              <span className="truncate">{lastLinkUrl}</span>
+              <button
+                type="button"
+                onClick={() => copyLink(lastLinkUrl)}
+                className="shrink-0 font-semibold uppercase tracking-wider text-accent-text hover:text-accent-dark"
+              >
+                Copy link
+              </button>
+            </p>
+          )}
+          <ul className="mt-4 grid gap-2 text-xs text-muted sm:grid-cols-3">
+            <li>
+              <strong className="text-ink">Download PDF:</strong> made in your
+              browser, unsigned; letterhead unless the unit is in New York.
+            </li>
+            <li>
+              <strong className="text-ink">Send application link:</strong> the
+              applicant fills in their details and dates on hiveny.com, pays the
+              fee, and the agreement goes out with the rent and deposit above.
+              Links work for 14 days. Not for New York units.
+            </li>
+            <li>
+              <strong className="text-ink">Send agreement:</strong> emails it now,
+              pre-signed by you, with a 48-hour signing link, and adds it to the
+              tally above. Works for every unit, New York or not.
+            </li>
+          </ul>
+          {!hasOperatorSignature && (
+            <p className="mt-3 text-center text-xs text-amber-800">
+              Draw your signature at the top of this page first — Send agreement
+              is disabled until it&rsquo;s on file.
+            </p>
+          )}
         </div>
       </section>
     </div>

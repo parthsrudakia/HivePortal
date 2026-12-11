@@ -252,6 +252,10 @@ export type AgreementSendInput = AgreementInput & {
   /** Optional extra paragraph in the cover email (send-time only — not stored,
    *  not in the PDF, and not repeated by a resend). */
   note?: string;
+  /** False skips the automatic room transfer for an existing tenant (website
+   *  room picks: the address was typed by the applicant, so the team books
+   *  any transfer). Default true. */
+  allowTransfer?: boolean;
 };
 
 export type AgreementSendResult =
@@ -529,15 +533,18 @@ export async function sendAgreementRequest(
   // Existing tenant (matched by email) → they're moving rooms: end the old
   // room the day before this agreement's move-in, prorate both months, and
   // book the new tenancy. Best-effort and reported — the email already went.
-  const transfer = await transferOnAgreementSend({
-    recipientEmail: input.recipientEmail,
-    roomId: room.roomId,
-    leaseStartDate: input.leaseStartDate,
-    leaseEndDate: input.leaseEndDate,
-    rent: input.rent,
-    securityDeposit: input.securityDeposit,
-    proRateRent: input.proRateRent,
-  });
+  const transfer: AgreementTransferOutcome =
+    input.allowTransfer === false
+      ? { status: "skipped", reason: "website application: any room transfer is booked by the team" }
+      : await transferOnAgreementSend({
+          recipientEmail: input.recipientEmail,
+          roomId: room.roomId,
+          leaseStartDate: input.leaseStartDate,
+          leaseEndDate: input.leaseEndDate,
+          rent: input.rent,
+          securityDeposit: input.securityDeposit,
+          proRateRent: input.proRateRent,
+        });
   if (transfer.status === "failed") {
     console.warn(`[agreement-transfer] ${id}: ${transfer.error}`);
   }

@@ -8,6 +8,24 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type FakeRow = Record<string, unknown>;
 type Filter = (row: FakeRow) => boolean;
+/** A unique index: one column, or columns plus a partial-index predicate. */
+export type FakeUnique = string | { name: string; cols: string[]; where?: (row: FakeRow) => boolean };
+
+type DbError = { message: string; code?: string };
+
+/** The first unique index `row` would break against `others`, if any. */
+function violation(uniques: FakeUnique[], row: FakeRow, others: FakeRow[]): string | null {
+  for (const u of uniques) {
+    const spec = typeof u === "string" ? { name: u, cols: [u], where: undefined } : u;
+    if (spec.where && !spec.where(row)) continue;
+    if (spec.cols.some((c) => row[c] == null)) continue;
+    const clash = others.some(
+      (o) => (!spec.where || spec.where(o)) && spec.cols.every((c) => o[c] === row[c]),
+    );
+    if (clash) return spec.name;
+  }
+  return null;
+}
 
 function cmp(a: unknown, b: unknown): number {
   if (typeof a === "number" && typeof b === "number") return a - b;
@@ -31,7 +49,7 @@ function opFilter(col: string, op: string, value: string): Filter {
   }
 }
 
-class Query implements PromiseLike<{ data: unknown; error: { message: string } | null }> {
+class Query implements PromiseLike<{ data: unknown; error: DbError | null }> {
   private op: "select" | "insert" | "update" | "delete" = "select";
   private filters: Filter[] = [];
   private values: FakeRow | FakeRow[] = {};
@@ -39,6 +57,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private mode: "many" | "single" | "maybe" = "many";
   private sort: { col: string; asc: boolean } | null = null;
   private max: number | null = null;
+  private skip = 0;
 
   constructor(
     private db: FakeDb,
@@ -115,6 +134,11 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     this.max = n;
     return this;
   }
+  range(from: number, to: number) {
+    this.skip = from;
+    this.max = to - from + 1;
+    return this;
+  }
   returns() {
     return this;
   }
@@ -127,7 +151,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     return this;
   }
 
-  private run(): { data: unknown; error: { message: string } | null } {
+  private run(): { data: unknown; error: DbError | null } {
     const rows = (this.db.tables[this.table] ??= []);
     const failure = this.db.failNext[`${this.table}:${this.op}`];
     if (failure) {
@@ -138,11 +162,31 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     if (this.op === "insert") {
       const list = Array.isArray(this.values) ? this.values : [this.values];
       out = list.map((v) => ({ id: randomUUID(), created_at: new Date().toISOString(), ...v }));
+      // Unique indexes, like the real table's (e.g. application_invites.token).
+      for (const row of out) {
+        const hit = violation(this.db.unique[this.table] ?? [], row, rows);
+        if (hit) {
+          return {
+            data: null,
+            error: { code: "23505", message: `duplicate key value violates unique constraint "${hit}"` },
+          };
+        }
+      }
       rows.push(...out);
       if (!this.returning) return { data: null, error: null };
     } else {
       const hit = rows.filter((r) => this.filters.every((f) => f(r)));
       if (this.op === "update") {
+        for (const r of hit) {
+          const next = { ...r, ...(this.values as FakeRow) };
+          const clash = violation(this.db.unique[this.table] ?? [], next, rows.filter((o) => o !== r));
+          if (clash) {
+            return {
+              data: null,
+              error: { code: "23505", message: `duplicate key value violates unique constraint "${clash}"` },
+            };
+          }
+        }
         for (const r of hit) Object.assign(r, this.values);
         if (!this.returning) return { data: null, error: null };
       } else if (this.op === "delete") {
@@ -155,7 +199,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
       const { col, asc } = this.sort;
       out = [...out].sort((a, b) => (asc ? 1 : -1) * cmp(a[col], b[col]));
     }
-    if (this.max != null) out = out.slice(0, this.max);
+    if (this.skip || this.max != null) out = out.slice(this.skip, this.max != null ? this.skip + this.max : undefined);
     const copies = out.map((r) => ({ ...r }));
     if (this.mode === "many") return { data: copies, error: null };
     if (this.mode === "single" && copies.length !== 1) {
@@ -164,12 +208,12 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     return { data: copies[0] ?? null, error: null };
   }
 
-  then<A = { data: unknown; error: { message: string } | null }, B = never>(
-    onFulfilled?: ((v: { data: unknown; error: { message: string } | null }) => A | PromiseLike<A>) | null,
+  then<A = { data: unknown; error: DbError | null }, B = never>(
+    onFulfilled?: ((v: { data: unknown; error: DbError | null }) => A | PromiseLike<A>) | null,
     onRejected?: ((reason: unknown) => B | PromiseLike<B>) | null,
   ): PromiseLike<A | B> {
     // Resolve on a later tick so concurrent callers interleave like real I/O.
-    return new Promise<{ data: unknown; error: { message: string } | null }>((resolve) =>
+    return new Promise<{ data: unknown; error: DbError | null }>((resolve) =>
       setTimeout(() => resolve(this.run()), 0),
     ).then(onFulfilled, onRejected);
   }
@@ -179,9 +223,25 @@ export class FakeDb {
   tables: Record<string, FakeRow[]>;
   /** "table:op" → error message returned by the next such call. */
   failNext: Record<string, string> = {};
+  /** table → unique indexes; a duplicate insert or update fails (code 23505). */
+  unique: Record<string, FakeUnique[]>;
 
-  constructor(tables: Record<string, FakeRow[]> = {}) {
+  constructor(
+    tables: Record<string, FakeRow[]> = {},
+    unique: Record<string, FakeUnique[]> = {
+      application_invites: [
+        "token",
+        // 20261212120000_application_invites_room_pick.sql
+        {
+          name: "application_invites_open_room_pick_idx",
+          cols: ["room_id"],
+          where: (r) => r.room_pick === true && r.status === "sent",
+        },
+      ],
+    },
+  ) {
     this.tables = tables;
+    this.unique = unique;
   }
 
   client(): SupabaseClient {

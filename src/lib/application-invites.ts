@@ -14,8 +14,9 @@
 import { randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { todayISO } from "@/lib/date";
+import { proratedMonthRemainder, todayISO } from "@/lib/date";
 import { composeFullAddress } from "@/lib/agreement-address";
+import { looksLikeNewYork } from "@/lib/ny-address";
 import { roomLabel } from "@/lib/room-label";
 import {
   sendAgreementRequest,
@@ -34,7 +35,54 @@ export const SUBLESSOR_NAME = "Vineet Dutta";
 export const NY_INVITE_ERROR =
   "New York units: send the agreement from the Agreements page as usual.";
 /** A completion that died mid-send frees its lock after this long. */
-const CLAIM_STALE_MS = 5 * 60_000;
+export const CLAIM_STALE_MS = 5 * 60_000;
+
+/** Move-ins on the 1st to the 3rd pay a full first month (Parth, 11 Dec 2026). */
+export const FULL_MONTH_UNTIL_DAY = 3;
+
+/**
+ * The prorated first month for a move-in after the 3rd: total rent / days in
+ * that month x days from the move-in through month end. Undefined for the
+ * 1st to the 3rd.
+ */
+export function firstMonthProration(startISO: string, monthlyRent: number | string): string | undefined {
+  const rent = Number(monthlyRent);
+  const day = Number(startISO.slice(8, 10));
+  if (!Number.isFinite(rent) || rent <= 0 || !(day > FULL_MONTH_UNTIL_DAY)) return undefined;
+  return moneyString(proratedMonthRemainder(startISO, rent));
+}
+
+/**
+ * A completion that died mid-send may still have sent the agreement (between
+ * the email and marking the invite used). Finds that agreement, marks the
+ * invite used with it and returns its id; null when nothing went out.
+ */
+export async function adoptEarlierSend(
+  supabase: SupabaseClient,
+  invite: Pick<InviteRow, "id" | "room_id" | "applicant_email" | "claimed_at">,
+): Promise<string | null> {
+  if (!invite.claimed_at) return null;
+  const { data: earlier, error } = await supabase
+    .from("agreement_requests")
+    .select("id, recipient_email")
+    .eq("room_id", invite.room_id)
+    .gte("created_at", invite.claimed_at)
+    .order("created_at", { ascending: false })
+    .returns<{ id: string; recipient_email: string }[]>();
+  if (error) throw new Error(`agreement_requests: ${error.message}`);
+  const match = (earlier ?? []).find((r) => sameEmail(r.recipient_email, invite.applicant_email));
+  if (!match) return null;
+  await supabase
+    .from("application_invites")
+    .update({
+      status: "used",
+      used_at: new Date().toISOString(),
+      agreement_request_id: match.id,
+      claimed_at: null,
+    })
+    .eq("id", invite.id);
+  return match.id;
+}
 
 export type InviteStatus = "sent" | "used" | "expired" | "cancelled";
 
@@ -54,10 +102,14 @@ export type InviteRow = {
   website_application_id: string | null;
   tenant_email: string | null;
   claimed_at: string | null;
+  /** Made from a room the applicant picked on hiveny.com (not a link sent by
+   *  the team): the email was typed on the website, so the send never books
+   *  an automatic room transfer. */
+  room_pick: boolean | null;
 };
 
 const INVITE_COLUMNS =
-  "id, token, property_id, room_id, applicant_email, applicant_name, rent, security_deposit, status, expires_at, used_at, agreement_request_id, website_application_id, tenant_email, claimed_at";
+  "id, token, property_id, room_id, applicant_email, applicant_name, rent, security_deposit, status, expires_at, used_at, agreement_request_id, website_application_id, tenant_email, claimed_at, room_pick";
 
 export function newInviteToken(): string {
   return randomBytes(32).toString("base64url");
@@ -236,7 +288,9 @@ export async function createInvite(
 
   const premises = await loadPremises(supabase, input.propertyId, input.roomId);
   if (!premises.ok) return premises;
-  if (premises.property.is_new_york) return { ok: false, error: NY_INVITE_ERROR };
+  if (premises.property.is_new_york || looksLikeNewYork(premises.address)) {
+    return { ok: false, error: NY_INVITE_ERROR };
+  }
   if (!premises.addressComplete) {
     return {
       ok: false,
@@ -394,7 +448,7 @@ export async function lookupInvite(
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function isRealIsoDate(v: string): boolean {
+export function isRealIsoDate(v: string): boolean {
   if (!ISO_DATE_RE.test(v)) return false;
   const d = new Date(`${v}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
@@ -559,18 +613,8 @@ export async function completeInvite(
   // (it died between the email and marking the invite used). Adopt that
   // agreement instead of sending a second one.
   if (invite.claimed_at) {
-    const { data: earlier } = await supabase
-      .from("agreement_requests")
-      .select("id, recipient_email")
-      .eq("room_id", invite.room_id)
-      .gte("created_at", invite.claimed_at)
-      .order("created_at", { ascending: false })
-      .returns<{ id: string; recipient_email: string }[]>();
-    const match = (earlier ?? []).find((r) => sameEmail(r.recipient_email, invite.applicant_email));
-    if (match) {
-      await markUsed(match.id);
-      return sentBody(match.id, "already_sent");
-    }
+    const adopted = await adoptEarlierSend(supabase, invite);
+    if (adopted) return sentBody(adopted, "already_sent");
   }
 
   const premises = await loadPremises(supabase, invite.property_id, invite.room_id);
@@ -578,7 +622,8 @@ export async function completeInvite(
     await release();
     return { httpStatus: 400, body: { ok: false, status: "invalid_request", error: premises.error } };
   }
-  if (premises.property.is_new_york) {
+  // A unit whose New York flag is wrong still never gets the branded NJ agreement.
+  if (premises.property.is_new_york || looksLikeNewYork(premises.address)) {
     await release();
     return { httpStatus: 400, body: { ok: false, status: "invalid_request", error: NY_INVITE_ERROR } };
   }
@@ -591,6 +636,7 @@ export async function completeInvite(
     propertyAddress: premises.address,
     roomNumber: premises.roomNumber,
     rent: moneyString(invite.rent),
+    proRateRent: firstMonthProration(input.start_date, invite.rent),
     securityDeposit: moneyString(invite.security_deposit),
     leaseStartDate: input.start_date,
     leaseEndDate: input.end_date,
@@ -599,6 +645,9 @@ export async function completeInvite(
     inNewYork: false,
     propertyId: invite.property_id,
     roomId: invite.room_id,
+    // A room pick's email was typed on the website, not chosen by the team:
+    // never move an existing tenant because of it.
+    allowTransfer: !invite.room_pick,
   });
   if (!result.ok) {
     await release();
