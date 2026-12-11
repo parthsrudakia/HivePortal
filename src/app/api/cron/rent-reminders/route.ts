@@ -1,8 +1,8 @@
 /**
- * Monthly rent-reminder cron — fires on the LAST DAY of each month at 11:00 AM
- * Eastern.
+ * Rent-reminder cron — fires at 11:00 AM Eastern on the LAST DAY of each month,
+ * and again on the 2ND and 4TH (the follow-ups, see below).
  *
- * Tenants are split by their running ledger balance:
+ * On the last day, tenants are split by their running ledger balance:
  *  - CLEAN (nothing owed): the generic reminder, as bulk BCC blasts — one
  *    branded Outlook email for non-NY tenants, one unbranded Gmail for NY,
  *    everyone in BCC so they can't see each other.
@@ -18,11 +18,20 @@
  * (tenancy_id, period_month) row is the idempotency record for both channels
  * (sms_sent_at tracks the text separately).
  *
+ * Follow-ups (2nd and 4th): by then this month's rent is on the ledger, so a
+ * tenant who owes nothing has already paid and is left alone. Everyone who
+ * still owes gets the generic reminder (same BCC blasts, same 1:1 text) — its
+ * "by the 5th of this month" copy is exact on those days, while the month-end
+ * balance email talks about next month and would be wrong. Each follow-up has
+ * its own idempotency key ("YYYY-MM-02" / "YYYY-MM-04" in period_month), so it
+ * sends once and never collides with the month-end row ("YYYY-MM").
+ *
  * Vercel cron schedules are UTC and can't express "last day of month" or follow
  * DST, so the route is scheduled daily at both 15:00 and 16:00 UTC (the two UTC
  * times that map to 11 AM ET across EDT/EST) and this handler gates on the
  * actual Eastern wall-clock: it only sends when it's 11 AM ET on the month's
- * last day. Pass ?force=1 to bypass the date/time gate for manual testing.
+ * last day, 2nd or 4th. Pass ?force=1 to bypass the date/time gate for manual
+ * testing (month-end run by default; add ?period=YYYY-MM-02 for a follow-up).
  */
 
 import { NextResponse, type NextRequest, after } from "next/server";
@@ -50,6 +59,9 @@ const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
+
+/** Days of the month that get a follow-up reminder to whoever still owes. */
+const FOLLOW_UP_DAYS = [2, 4];
 
 /** "2026-07" → "July 2026" */
 function periodLabel(period: string): string {
@@ -127,31 +139,39 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  // Gate: only send at 11 AM ET on the last day of the month (?force=1 skips
-  // the gate for manual testing and for our own continuation calls).
+  // Gate: only send at 11 AM ET on the last day of the month, the 2nd or the
+  // 4th (?force=1 skips the gate for manual testing and for our own
+  // continuation calls).
   const force = req.nextUrl.searchParams.get("force") === "1";
   const contCount = Number(req.nextUrl.searchParams.get("cont") ?? "0") || 0;
+  let followUpDay: number | null = null;
   if (!force) {
     const { year, month, day, hour } = easternParts();
     const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    if (hour !== 11 || day !== lastDay) {
+    if (FOLLOW_UP_DAYS.includes(day)) followUpDay = day;
+    if (hour !== 11 || (day !== lastDay && followUpDay === null)) {
       return NextResponse.json({
         skipped: true,
-        reason: "only runs at 11 AM ET on the last day of the month",
+        reason:
+          "only runs at 11 AM ET on the last day of the month, the 2nd and the 4th",
       });
     }
   }
 
   const supabase = admin();
-  // period defaults to the current month; a manual ?period=YYYY-MM override is
-  // honoured only under ?force=1 (e.g. to backfill a run that timed out). It is
-  // just the idempotency key on rent_reminder_emails — the copy itself is
-  // month-agnostic.
+  // period is the idempotency key on rent_reminder_emails: "YYYY-MM" for the
+  // month-end run, "YYYY-MM-02" / "YYYY-MM-04" for a follow-up. A manual
+  // ?period= override is honoured only under ?force=1 (e.g. to backfill a run
+  // that timed out, and how a continuation stays on its run's key); a day
+  // suffix on it selects the follow-up behaviour.
   const periodParam = req.nextUrl.searchParams.get("period");
   const period =
-    force && periodParam && /^\d{4}-\d{2}$/.test(periodParam)
+    force && periodParam && /^\d{4}-\d{2}(-\d{2})?$/.test(periodParam)
       ? periodParam
-      : todayMonth();
+      : followUpDay !== null
+        ? `${todayMonth()}-${String(followUpDay).padStart(2, "0")}`
+        : todayMonth();
+  const followUp = period.length > 7;
   // Active tenancies whose tenant has an email and who have no move-out set
   // (a scheduled move-out, past or future, is filtered out per-row below).
   const { data: tenancies, error } = await supabase
@@ -274,6 +294,13 @@ export async function GET(req: NextRequest) {
   }
   const clean = eligible.filter((e) => e.balance <= 0.005);
   const owing = eligible.filter((e) => e.balance > 0.005);
+  // Month end: clean tenants get the generic blast, owing ones the personal
+  // balance email, and everyone a text. Follow-up: only whoever still owes is
+  // contacted, with the generic reminder on both channels.
+  const blastGroup = followUp ? owing : clean;
+  const personalGroup = followUp ? [] : owing;
+  const textGroup = followUp ? owing : eligible;
+  if (followUp) skipped += clean.length;
 
   let sent = 0;
   let queued = 0;
@@ -282,12 +309,12 @@ export async function GET(req: NextRequest) {
   let remaining = 0;
   const errors: Array<{ tenancy_id: string; error: string }> = [];
 
-  // --- Email phase A (clean tenants): two bulk BCC blasts -------------------
+  // --- Email phase A (generic reminder): two bulk BCC blasts -----------------
   // Reserve a per-(tenancy, period) row for everyone not yet emailed. Upsert
   // with ignoreDuplicates so a concurrent/continued invocation that already
   // reserved a tenant gets that row back as *not* inserted — we only blast the
   // rows WE inserted, so the email can never go out twice.
-  const toReserve = clean.filter((e) => !alreadyEmailed.has(e.tenancyId));
+  const toReserve = blastGroup.filter((e) => !alreadyEmailed.has(e.tenancyId));
   let reserved: Eligible[] = [];
   if (toReserve.length) {
     const { data: inserted, error: reserveErr } = await supabase
@@ -366,7 +393,7 @@ export async function GET(req: NextRequest) {
   const monthLabelStr = periodLabel(period);
   const nextMonthStr = nextMonthName(period);
   const startedAt = Date.now();
-  for (const e of owing) {
+  for (const e of personalGroup) {
     if (alreadyEmailed.has(e.tenancyId)) continue;
     if (Date.now() - startedAt > BUDGET_MS) {
       remaining++;
@@ -447,9 +474,12 @@ export async function GET(req: NextRequest) {
   // sets sms_sent_at so a continuation never re-texts the same tenant; whoever's
   // left when the budget runs out is handed to a fresh invocation below.
   // Owing tenants get the balance wording, matching their email, in a group
-  // thread with the operator (Vineet); everyone else gets a 1:1 reminder.
-  const owingBalance = new Map(owing.map((e) => [e.tenancyId, e.balance]));
-  for (const e of eligible) {
+  // thread with the operator (Vineet); everyone else gets a 1:1 reminder. On a
+  // follow-up the text is the generic 1:1 reminder, matching that email.
+  const owingBalance = new Map(
+    personalGroup.map((e) => [e.tenancyId, e.balance]),
+  );
+  for (const e of textGroup) {
     if (!e.phone || alreadyTexted.has(e.tenancyId)) continue;
     if (Date.now() - startedAt > BUDGET_MS) {
       remaining++;
@@ -498,7 +528,8 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     period,
-    total: eligible.length,
+    run: followUp ? "follow_up" : "month_end",
+    total: followUp ? owing.length : eligible.length,
     sent,
     queued,
     skipped,
