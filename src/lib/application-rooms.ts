@@ -22,7 +22,7 @@ import { composeFullAddress } from "@/lib/agreement-address";
 import { looksLikeNewYork } from "@/lib/ny-address";
 import {
   CLAIM_STALE_MS,
-  INVITE_DAYS,
+  ROOM_PICK_HOLD_MS,
   adoptEarlierSend,
   completeInvite,
   isRealIsoDate,
@@ -490,16 +490,28 @@ export async function completeRoomApplication(
     return { invite: data ?? null, error };
   };
 
-  // After a send that failed, free the room for other applicants; a retry
-  // for this application re-checks the room and reopens the invite.
-  const freeOnFailure = async (inviteId: string, result: ApiResult): Promise<ApiResult> => {
-    if (result.body.status === "send_failed") {
-      await supabase
+  // Completes the invite, and frees the room for other applicants whenever
+  // that ends without an agreement: a failed send, a refusal, a timeout or a
+  // crash. Only a concurrent call still working on it keeps the room. A crash
+  // mid-send leaves the invite claimed, so the room waits out the 30-minute
+  // hold instead. A retry for this application re-checks the room and
+  // reopens the invite.
+  const settle = async (inviteId: string, token: string): Promise<ApiResult> => {
+    let result: ApiResult;
+    try {
+      result = await forward(token);
+    } catch (err) {
+      console.error(`[application-rooms] completing invite ${inviteId} failed:`, err);
+      result = unavailable("Couldn't send the agreement. Try again.");
+    }
+    if (!result.body.ok && result.body.status !== "in_progress") {
+      const { error } = await supabase
         .from("application_invites")
         .update({ status: "expired" })
         .eq("id", inviteId)
         .eq("status", "sent")
         .is("claimed_at", null);
+      if (error) console.error(`[application-rooms] couldn't free invite ${inviteId}: ${error.message}`);
     }
     return result;
   };
@@ -536,7 +548,7 @@ export async function completeRoomApplication(
     if (existing.status === "cancelled") return forward(existing.token);
     if (existing.claimed_at) {
       const stale = existing.claimed_at < new Date(now.getTime() - CLAIM_STALE_MS).toISOString();
-      if (!stale) return existing.room_id === roomId ? forward(existing.token) : otherRoom(false);
+      if (!stale) return existing.room_id === roomId ? settle(existing.id, existing.token) : otherRoom(false);
       // The earlier attempt died. If its agreement went out, that's the
       // application's agreement; otherwise release the claim and carry on.
       let adopted: string | null;
@@ -546,7 +558,7 @@ export async function completeRoomApplication(
         console.error("[application-rooms] stale claim check failed:", err);
         return unavailable("Couldn't look up the application. Try again.");
       }
-      if (adopted) return existing.room_id === roomId ? forward(existing.token) : otherRoom(true);
+      if (adopted) return existing.room_id === roomId ? settle(existing.id, existing.token) : otherRoom(true);
       await supabase
         .from("application_invites")
         .update({ claimed_at: null })
@@ -603,11 +615,12 @@ export async function completeRoomApplication(
     security_deposit: total,
     status: "sent",
     room_pick: true,
-    expires_at: new Date(now.getTime() + INVITE_DAYS * 86_400_000).toISOString(),
+    // Held only while the agreement goes out (normally seconds).
+    expires_at: new Date(now.getTime() + ROOM_PICK_HOLD_MS).toISOString(),
   };
 
-  // A room pick that died long ago (past its expiry, never sent) mustn't
-  // hold the room forever: the unique index ignores expiry.
+  // A room pick whose hold ran out (never sent) mustn't keep the room: the
+  // unique index ignores expiry.
   await supabase
     .from("application_invites")
     .update({ status: "expired" })
@@ -640,7 +653,7 @@ export async function completeRoomApplication(
         body: { ok: false, status: "in_progress", error: "This application is being completed right now." },
       };
     }
-    return freeOnFailure(existing.id, await forward(existing.token));
+    return settle(existing.id, existing.token);
   }
 
   const token = roomApplicationToken(applicant.website_application_id);
@@ -656,11 +669,11 @@ export async function completeRoomApplication(
     const raced = await findExisting();
     if (raced.error) return unavailable("Couldn't record the application. Try again.");
     if (raced.invite) {
-      return raced.invite.room_id === roomId ? forward(raced.invite.token) : otherRoom(false);
+      return raced.invite.room_id === roomId ? settle(raced.invite.id, raced.invite.token) : otherRoom(false);
     }
     if (isUniqueViolation(insertError)) return roomGone();
     console.error(`[application-rooms] invite insert failed: ${insertError.message}`);
     return unavailable("Couldn't record the application.");
   }
-  return freeOnFailure(created.id, await forward(token));
+  return settle(created.id, token);
 }

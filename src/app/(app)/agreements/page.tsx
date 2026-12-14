@@ -124,12 +124,11 @@ export default async function AgreementsPage() {
     supabase
       .from("application_invites")
       .select(
-        "id, token, property_id, room_id, applicant_email, applicant_name, rent, security_deposit, status, expires_at, created_at, used_at, claimed_at, tenant_name, tenant_email, deposit_email_sent_at",
+        "id, token, property_id, room_id, applicant_email, applicant_name, rent, security_deposit, status, expires_at, created_at, used_at, claimed_at, tenant_name, tenant_email, deposit_email_sent_at, room_pick",
       )
       .or(`status.eq.sent,created_at.gte.${addDaysISO(todayISO(), -30)}`)
-      // Links the team sent. Website room picks aren't links anyone should
-      // copy or cancel; their agreements show in the tally like any other.
-      .eq("room_pick", false)
+      // Room picks from hiveny.com are listed too (marked Website), so the
+      // team can see one that is holding a room and cancel it.
       .order("created_at", { ascending: false })
       .limit(100),
   ]);
@@ -303,6 +302,7 @@ export default async function AgreementsPage() {
         i.tenant_email != null &&
         i.tenant_email.trim().toLowerCase() !== i.applicant_email.trim().toLowerCase(),
       depositEmailSent: i.deposit_email_sent_at != null,
+      roomPick: i.room_pick === true,
     };
   });
 

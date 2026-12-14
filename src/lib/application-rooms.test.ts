@@ -12,6 +12,7 @@ const { FakeDb } = await import("./testing/fake-supabase");
 const { completeInvite } = await import("./application-invites");
 const { listApplicationRooms, completeRoomApplication, roomApplicationToken, isRoomApplicationBody } =
   await import("./application-rooms");
+const { retryDepositRequestEmails } = await import("./application-deposit");
 
 const NJ = "11111111-1111-4111-8111-111111111111";
 const NJ_COMPOSED = "11111111-1111-4111-8111-222222222222";
@@ -703,6 +704,63 @@ describe("one room, one applicant (second review)", () => {
     const ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
     expect(ids).toContain(many[0].id);
     expect(ids).not.toContain(many[120].id);
+  });
+});
+
+describe("a room pick holds its room only while the agreement goes out (review, 14 Dec)", () => {
+  const MIN = 60_000;
+  const later = new Date(NOW.getTime() + 31 * MIN);
+  const other = { website_application_id: 88, email: "sam@example.com", full_name: "Sam Second" };
+  const listed = async (fake: InstanceType<typeof FakeDb>, at: Date) =>
+    (await listApplicationRooms(fake.client(), TODAY, at)).map((r) => r.room_id);
+
+  it("holds the room for 30 minutes, not the 14 days of a team link", async () => {
+    const fake = db();
+    await completeRoomApplication(fake.client(), body(), deps(fakeSend(fake)));
+    expect(fake.rows("application_invites")[0].expires_at).toBe(new Date(NOW.getTime() + 30 * MIN).toISOString());
+  });
+
+  it("a crash mid-send keeps the room only until the hold runs out, then the next applicant gets it", async () => {
+    const fake = db();
+    const crash = vi.fn(async () => {
+      throw new Error("socket hang up");
+    });
+    const res = await completeRoomApplication(fake.client(), body(), { send: crash, now: () => NOW, today: () => TODAY });
+    expect(res.httpStatus).toBe(503);
+    expect(res.body).toMatchObject({ ok: false, status: "unavailable" });
+    // Whether the email left is unknown, so the claimed invite keeps the room for now.
+    expect(fake.rows("application_invites")[0]).toMatchObject({ status: "sent" });
+    expect(await listed(fake, NOW)).not.toContain(R_AVAILABLE);
+
+    expect(await listed(fake, later)).toContain(R_AVAILABLE);
+    const second = await completeRoomApplication(fake.client(), body(other), {
+      send: fakeSend(fake),
+      now: () => later,
+      today: () => TODAY,
+    });
+    expect(second.body).toMatchObject({ ok: true, status: "sent" });
+  });
+
+  it("the daily sweep expires a pick stuck mid-send that sent nothing", async () => {
+    const fake = db();
+    const crash = vi.fn(async () => {
+      throw new Error("timeout");
+    });
+    await completeRoomApplication(fake.client(), body(), { send: crash, now: () => NOW, today: () => TODAY });
+    expect(await retryDepositRequestEmails(fake.client(), later)).toMatchObject({ expired: 1 });
+    expect(fake.rows("application_invites")[0]).toMatchObject({ status: "expired", claimed_at: null });
+  });
+
+  it("the daily sweep ties a pick stuck after its email went out to that agreement", async () => {
+    const fake = db();
+    const sent = fakeSend(fake);
+    const sendThenCrash = vi.fn(async (input: Record<string, unknown>) => {
+      await sent(input);
+      throw new Error("timeout after the email");
+    });
+    await completeRoomApplication(fake.client(), body(), { send: sendThenCrash, now: () => NOW, today: () => TODAY });
+    await retryDepositRequestEmails(fake.client(), later);
+    expect(fake.rows("application_invites")[0]).toMatchObject({ status: "used", agreement_request_id: "req-1" });
   });
 });
 

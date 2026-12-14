@@ -16,7 +16,7 @@ import { logEmail } from "@/lib/email-log";
 import { depositRequestEmailTemplate } from "@/lib/email";
 import { addTrackingPixel, trackedPlainText } from "@/lib/email-tracking";
 import { premisesLabel } from "@/lib/agreement-send";
-import { formatUsd } from "@/lib/application-invites";
+import { CLAIM_STALE_MS, adoptEarlierSend, formatUsd } from "@/lib/application-invites";
 
 const IN_FLIGHT_GRACE_MS = 10 * 60_000;
 
@@ -121,7 +121,9 @@ export async function sendDepositRequestEmail(
 
 /**
  * Daily sweep: re-send deposit requests that never went out, and mark
- * invites past their 14 days as expired.
+ * invites past their expiry as expired. An invite whose completion died
+ * mid-send (still claimed long after) is settled too: tied to the agreement
+ * it sent if one went out, otherwise expired, so it holds nothing.
  */
 export async function retryDepositRequestEmails(
   supabase: SupabaseClient,
@@ -134,7 +136,33 @@ export async function retryDepositRequestEmails(
     .is("claimed_at", null)
     .lt("expires_at", now.toISOString())
     .select("id");
-  const expired = expiredRows?.length ?? 0;
+  let expired = expiredRows?.length ?? 0;
+
+  const staleIso = new Date(now.getTime() - CLAIM_STALE_MS).toISOString();
+  const { data: stuck } = await supabase
+    .from("application_invites")
+    .select("id, room_id, applicant_email, claimed_at")
+    .eq("status", "sent")
+    .not("claimed_at", "is", null)
+    .lt("claimed_at", staleIso)
+    .lt("expires_at", now.toISOString())
+    .returns<{ id: string; room_id: string; applicant_email: string; claimed_at: string }[]>();
+  for (const row of stuck ?? []) {
+    try {
+      if (await adoptEarlierSend(supabase, row)) continue;
+      const { data: freed } = await supabase
+        .from("application_invites")
+        .update({ status: "expired", claimed_at: null })
+        .eq("id", row.id)
+        .eq("status", "sent")
+        .eq("claimed_at", row.claimed_at)
+        .select("id");
+      expired += freed?.length ?? 0;
+    } catch (err) {
+      // Next run tries again.
+      console.error(`[application-deposit] couldn't settle stuck invite ${row.id}:`, err);
+    }
+  }
 
   const { data: invites, error } = await supabase
     .from("application_invites")

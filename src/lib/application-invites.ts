@@ -37,6 +37,13 @@ export const NY_INVITE_ERROR =
 /** A completion that died mid-send frees its lock after this long. */
 export const CLAIM_STALE_MS = 5 * 60_000;
 
+/**
+ * How long a website room pick holds its room before an agreement goes out.
+ * The pick is completed in the same request, so this only matters when that
+ * request dies mid-send: the room frees itself instead of waiting 14 days.
+ */
+export const ROOM_PICK_HOLD_MS = 30 * 60_000;
+
 /** Only a move-in on the 1st pays a full first month (Vinny, 12 Dec 2026). */
 export const FULL_MONTH_UNTIL_DAY = 1;
 

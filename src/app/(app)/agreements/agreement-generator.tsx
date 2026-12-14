@@ -8,7 +8,7 @@ import {
   agreementFilename,
 } from "@/lib/agreement-pdf";
 import { createApplicationInvite, sendAgreementToTenant } from "./actions";
-import { keepsUnit, refillMoney } from "./form-logic";
+import { keepsUnit, prefillAutoMoney, refillMoney } from "./form-logic";
 import { NY_MISMATCH_ERROR, looksLikeNewYork } from "@/lib/ny-address";
 
 export type TenancyPrefill = {
@@ -205,7 +205,9 @@ export function AgreementGenerator({
     setPropertyId(p.propertyId);
     setRoomId(p.roomId);
     setRecipientEmail(p.tenantEmail);
-    setAutoMoney(null);
+    // Nobody typed these: the next room or unit pick replaces them with that
+    // room's price, like amounts a room pick filled in (Parth, 14 Dec 2026).
+    setAutoMoney(prefillAutoMoney(p.rent, p.securityDeposit));
   };
 
   const proration = useMemo(() => {

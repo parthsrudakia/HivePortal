@@ -22,7 +22,17 @@ export type InviteRow = {
   tenantEmail: string | null;
   emailDiffers: boolean;
   depositEmailSent: boolean;
+  /** Picked by the applicant on hiveny.com, not a link the team sent. */
+  roomPick: boolean;
 };
+
+function WebsiteTag() {
+  return (
+    <span className="ml-2 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-sky-800">
+      Website
+    </span>
+  );
+}
 
 async function copy(url: string) {
   try {
@@ -41,8 +51,11 @@ export function ApplicationInvites({ invites }: { invites: InviteRow[] }) {
   const open = invites.filter((i) => i.status === "sent");
   const closed = invites.filter((i) => i.status !== "sent");
 
-  const cancel = async (id: string) => {
-    if (!window.confirm("Cancel this application link? The applicant won't be able to use it.")) return;
+  const cancel = async (id: string, roomPick: boolean) => {
+    const question = roomPick
+      ? "Cancel this website room pick? The room is freed and no agreement goes out."
+      : "Cancel this application link? The applicant won't be able to use it.";
+    if (!window.confirm(question)) return;
     setCancelling(id);
     try {
       const res = await cancelApplicationInvite(id);
@@ -77,23 +90,27 @@ export function ApplicationInvites({ invites }: { invites: InviteRow[] }) {
                 <p className="text-ink">
                   {i.applicantName ? `${i.applicantName} · ` : ""}
                   {i.applicantEmail}
+                  {i.roomPick && <WebsiteTag />}
                 </p>
                 <p className="text-xs text-muted">
-                  {i.place} · {i.rent}/mo · deposit {i.deposit} · sent {i.sentOn} · expires {i.expiresOn}
+                  {i.place} · {i.rent}/mo · deposit {i.deposit} ·{" "}
+                  {i.roomPick ? `picked ${i.sentOn}, holds the room until the agreement goes out` : `sent ${i.sentOn} · expires ${i.expiresOn}`}
                   {i.completing ? " · applying now" : ""}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-4">
+                {!i.roomPick && (
+                  <button
+                    type="button"
+                    onClick={() => copy(i.url)}
+                    className="text-xs font-semibold uppercase tracking-wider text-accent-text hover:text-accent-dark"
+                  >
+                    Copy link
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => copy(i.url)}
-                  className="text-xs font-semibold uppercase tracking-wider text-accent-text hover:text-accent-dark"
-                >
-                  Copy link
-                </button>
-                <button
-                  type="button"
-                  onClick={() => cancel(i.id)}
+                  onClick={() => cancel(i.id, i.roomPick)}
                   disabled={cancelling === i.id || i.completing}
                   className="text-xs text-muted hover:text-ink disabled:opacity-40"
                 >
@@ -118,6 +135,7 @@ export function ApplicationInvites({ invites }: { invites: InviteRow[] }) {
                   <span className="ml-2 rounded-full bg-warm px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-muted">
                     {i.status === "used" ? "applied" : i.status}
                   </span>
+                  {i.roomPick && <WebsiteTag />}
                   {i.emailDiffers && (
                     <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-amber-800">
                       Email differs from invite
@@ -130,7 +148,9 @@ export function ApplicationInvites({ invites }: { invites: InviteRow[] }) {
                     ? ` · applied ${i.usedOn ?? ""} · agreement sent to ${i.applicantEmail}` +
                       (i.emailDiffers && i.tenantEmail ? ` (they typed ${i.tenantEmail})` : "") +
                       (i.depositEmailSent ? " · deposit email sent" : "")
-                    : ` · invited ${i.applicantEmail} on ${i.sentOn}`}
+                    : i.roomPick
+                      ? ` · picked by ${i.applicantEmail} on ${i.sentOn}, no agreement sent`
+                      : ` · invited ${i.applicantEmail} on ${i.sentOn}`}
                 </p>
               </li>
             ))}

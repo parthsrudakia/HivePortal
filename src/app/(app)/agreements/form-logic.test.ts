@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { keepsUnit, refillMoney } from "./form-logic";
+import { keepsUnit, prefillAutoMoney, refillMoney } from "./form-logic";
 
 describe("rent and deposit when the room changes", () => {
+  it("treats a tenant prefill's amounts as filled in: the next room's price replaces them", () => {
+    // Prefill tenant A (Room 1, $1,825), then pick Room 3 ($1,625).
+    const auto = prefillAutoMoney("1825", "1825");
+    expect(refillMoney({ rent: "1825", securityDeposit: "1825" }, auto, "1625")).toEqual({
+      rent: "1625",
+      securityDeposit: "1625",
+    });
+    // An amount changed by hand after the prefill still stays.
+    expect(refillMoney({ rent: "1900", securityDeposit: "1825" }, auto, "1625")).toEqual({
+      rent: "1900",
+      securityDeposit: "1625",
+    });
+    expect(prefillAutoMoney("", " ")).toBeNull();
+  });
+
   const filled = { rent: "1825", deposit: "1825" };
 
   it("replaces what the last room filled in with the new room's total", () => {

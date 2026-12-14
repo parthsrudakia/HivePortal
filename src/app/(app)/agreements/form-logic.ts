@@ -18,6 +18,15 @@ export function refillMoney(prev: MoneyFields, auto: AutoMoney, rent: string): M
   };
 }
 
+/**
+ * Rent and deposit a tenant prefill put in the form count as filled in, not
+ * typed: a later room or unit pick replaces them, so one room's price can't
+ * go out for another room.
+ */
+export function prefillAutoMoney(rent: string, deposit: string): AutoMoney {
+  return rent.trim() || deposit.trim() ? { rent, deposit } : null;
+}
+
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 const UNIT_PART_RE = /^(apt|apartment|unit|suite|ste|room|rm|fl|floor|#)\b|^#/i;
