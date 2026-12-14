@@ -50,6 +50,8 @@ export function InventoryApiDocs() {
       "street_address": "323 W 96th St",
       "unit_number": "604",
       "neighborhood": "UWS",
+      "bedrooms": 4,
+      "bathrooms": 2,
       "room_number": "2",
       "status": "available",
       "available_from": "2026-06-30",
@@ -116,6 +118,16 @@ function FieldNotes() {
       <li>
         <Code>unit</Code> — display title (building name if set, else street
         address, plus apartment number). The raw parts are also included.
+      </li>
+      <li>
+        <Code>bedrooms</Code> / <Code>bathrooms</Code> — counts for the whole
+        unit, the same on every room in it; <Code>null</Code> if not recorded.
+        Bathrooms can be a half step (<Code>1.5</Code>).
+      </li>
+      <li>
+        <Code>amenities.has_private_bathroom</Code> — whether this room has
+        its own bathroom (<Code>true</Code>) or shares one (<Code>false</Code>
+        ).
       </li>
       <li>
         <Code>available_from</Code> — <Code>null</Code> means available now.

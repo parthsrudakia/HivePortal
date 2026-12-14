@@ -16,6 +16,8 @@ function room(over: Partial<InvRoom> = {}): InvRoom {
     street_address: "12 Example St",
     unit_number: "3A",
     neighborhood: "Journal Square",
+    bedrooms: 3,
+    bathrooms: 1,
     room_number: "2",
     status: "available",
     available_from: null,

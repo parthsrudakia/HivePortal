@@ -6,7 +6,8 @@
  * tools/scripts — same shape as the cron routes' CRON_SECRET check. Reads use
  * the service-role client since callers have no cookie session.
  *
- * The payload is core listing data only: unit/building, neighborhood, room,
+ * The payload is core listing data only: unit/building, neighborhood, the
+ * unit's bedroom and bathroom counts, room,
  * rent breakdown, availability, amenities, photos link, marketing description,
  * and the listing action (the ops flag set on /inventory). Tenant names and
  * posted ads are portal-internal and deliberately excluded.
@@ -47,6 +48,8 @@ export type PropertyRel = {
   street_address: string;
   unit_number: string;
   neighborhood: string | null;
+  bedrooms: number | null;
+  bathrooms: number | null;
   unit_amenities: string[];
   building_amenities: string[];
 };
@@ -74,7 +77,7 @@ export const ROOM_SELECT = `id, room_number, base_rent, bundle_fee, total_rent,
   available_from, status, marketing_description, photos_url,
   has_private_bathroom, has_ac, facebook_ads, listing_action,
   properties!inner(id, building_name, street_address, unit_number, neighborhood,
-             unit_amenities, building_amenities)`;
+             bedrooms, bathrooms, unit_amenities, building_amenities)`;
 
 /** Same "listable right now" rule the /inventory page uses. */
 export function inInventory(
@@ -99,6 +102,8 @@ export function serializeRoom(r: RoomRow) {
     street_address: p?.street_address ?? null,
     unit_number: p?.unit_number ?? null,
     neighborhood: p?.neighborhood ?? null,
+    bedrooms: p?.bedrooms ?? null,
+    bathrooms: p?.bathrooms ?? null,
     room_number: r.room_number?.replace(/^room\s+/i, "") || null,
     status: r.status,
     available_from: r.available_from,
