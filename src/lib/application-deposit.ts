@@ -1,6 +1,6 @@
 /**
  * After an invited applicant signs their agreement, email them once asking
- * for half the security deposit by Zelle to hold the room. Only agreements
+ * for the security deposit by Zelle to hold the room. Only agreements
  * that came from an application invite get it.
  *
  * The signing action sends it right after the Telegram alert; the daily ops
@@ -32,11 +32,11 @@ type RequestRow = {
   input: { securityDeposit?: string | number } | null;
 };
 
-/** Half the agreement's security deposit, formatted ("$925", "$937.50"). */
-export function halfDeposit(securityDeposit: string | number | null | undefined): string | null {
+/** The agreement's security deposit, formatted ("$1,850", "$1,875.50"); null without one. */
+export function depositAmount(securityDeposit: string | number | null | undefined): string | null {
   const n = Number(String(securityDeposit ?? "").replace(/[$,\s]/g, ""));
   if (!Number.isFinite(n) || n <= 0) return null;
-  return formatUsd(Math.round((n / 2) * 100) / 100);
+  return formatUsd(Math.round(n * 100) / 100);
 }
 
 export type DepositEmailResult =
@@ -66,10 +66,10 @@ export async function sendDepositRequestEmail(
     .maybeSingle<RequestRow>();
   if (!request || request.status !== "signed") return { sent: false, reason: "not_signed" };
 
-  const amount = halfDeposit(request.input?.securityDeposit);
+  const amount = depositAmount(request.input?.securityDeposit);
   if (!amount) return { sent: false, reason: "no_deposit" };
 
-  const body = depositRequestEmailTemplate({ tenantName: request.tenant_name, halfDeposit: amount });
+  const body = depositRequestEmailTemplate({ tenantName: request.tenant_name });
   let result: SendResult;
   let trackId: string | null = null;
   try {
@@ -101,7 +101,7 @@ export async function sendDepositRequestEmail(
     type: "application_deposit",
     recipient: request.recipient_email,
     subject: body.subject,
-    context: `${request.tenant_name} · ${premisesLabel(request.room_number, request.property_address)} · half deposit ${amount}`,
+    context: `${request.tenant_name} · ${premisesLabel(request.room_number, request.property_address)} · deposit ${amount}`,
     channel: request.channel,
     status: result.ok ? "sent" : "failed",
     error: result.ok ? null : result.error,

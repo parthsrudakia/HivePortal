@@ -9,7 +9,7 @@
  * listApplicationRooms() feeds the website's dropdown. completeRoomApplication()
  * turns a paid application for one of those rooms into an application invite
  * (same table as the invites sent from /agreements, so the room, rent and
- * deposit are fixed by the portal and the "send half the deposit by Zelle"
+ * deposit are fixed by the portal and the "send the security deposit by Zelle"
  * email follows the signature as usual) and completes it through
  * completeInvite, which owns the idempotent claim-and-send.
  */

@@ -319,20 +319,17 @@ Hive`;
   return { subject, text, html };
 }
 
-// After an invited applicant signs: ask for half the security deposit to hold
-// the room. Sent once, from the same mailbox the agreement went from.
-export function depositRequestEmailTemplate(opts: {
-  tenantName: string;
-  /** Formatted half deposit, e.g. "$925" or "$937.50". */
-  halfDeposit: string;
-}): {
+// After an invited applicant signs: ask for the security deposit to hold the
+// room. Sent once, from the same mailbox the agreement went from. No amount:
+// the agreement has it (Vinny, 12 Dec 2026: just say security deposit).
+export function depositRequestEmailTemplate(opts: { tenantName: string }): {
   subject: string;
   text: string;
   html: string;
 } {
   const firstName = opts.tenantName.trim().split(/\s+/)[0] || "there";
   const subject = "Reserve your room";
-  const message = `Thanks for signing. To reserve the room and take it off the market, please send half of the security deposit (${opts.halfDeposit}) by Zelle to Vineet.Dutta@hiveNY.com. If you don't use Zelle, reach out to Vinny to discuss other payment options.`;
+  const message = `Thanks for signing. To reserve the room and take it off the market, please send your security deposit by Zelle to Vineet.Dutta@hiveNY.com. If you don't use Zelle, reach out to Vinny to discuss other payment options.`;
   const text = `Hi ${firstName},
 
 ${message}

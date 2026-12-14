@@ -37,13 +37,13 @@ export const NY_INVITE_ERROR =
 /** A completion that died mid-send frees its lock after this long. */
 export const CLAIM_STALE_MS = 5 * 60_000;
 
-/** Move-ins on the 1st to the 3rd pay a full first month (Parth, 11 Dec 2026). */
-export const FULL_MONTH_UNTIL_DAY = 3;
+/** Only a move-in on the 1st pays a full first month (Vinny, 12 Dec 2026). */
+export const FULL_MONTH_UNTIL_DAY = 1;
 
 /**
- * The prorated first month for a move-in after the 3rd: total rent / days in
- * that month x days from the move-in through month end. Undefined for the
- * 1st to the 3rd.
+ * The prorated first month for a move-in after the 1st: total rent / days in
+ * that month x days from the move-in through month end. Undefined for a
+ * move-in on the 1st.
  */
 export function firstMonthProration(startISO: string, monthlyRent: number | string): string | undefined {
   const rent = Number(monthlyRent);
