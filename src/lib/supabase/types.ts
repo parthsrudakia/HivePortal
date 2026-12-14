@@ -215,6 +215,7 @@ export type Database = {
           property_id: string
           rent: number
           room_id: string
+          room_pick: boolean
           security_deposit: number
           status: string
           tenant_email: string | null
@@ -242,6 +243,7 @@ export type Database = {
           property_id: string
           rent: number
           room_id: string
+          room_pick?: boolean
           security_deposit: number
           status?: string
           tenant_email?: string | null
@@ -268,6 +270,7 @@ export type Database = {
           property_id?: string
           rent?: number
           room_id?: string
+          room_pick?: boolean
           security_deposit?: number
           status?: string
           tenant_email?: string | null

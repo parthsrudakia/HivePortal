@@ -111,7 +111,7 @@ export async function GET(req: NextRequest) {
     }),
   );
 
-  // Same retry for the "send half the deposit" email that invited applicants
+  // Same retry for the "send the security deposit" email that invited applicants
   // get after signing; also expires application invites past 14 days.
   const depositRequests = await retryDepositRequestEmails(supabase).catch(
     (e) => ({

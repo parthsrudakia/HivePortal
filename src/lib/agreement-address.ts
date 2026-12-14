@@ -12,6 +12,9 @@ const NJ_NEIGHBORHOOD_CITY: Record<string, string> = {
   "journal square": "Jersey City",
   "jersey city heights": "Jersey City",
   "the heights": "Jersey City",
+  // 69 Erie Street is tagged "Historic Downtown" (Jersey City).
+  "historic downtown": "Jersey City",
+  "downtown jersey city": "Jersey City",
 };
 
 export function composeFullAddress(p: {

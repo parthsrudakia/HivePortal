@@ -235,8 +235,8 @@ export async function submitSignature(
       .eq("id", request.id);
   }
 
-  // Agreements from an application invite also ask for half the deposit to
-  // hold the room (once). If this send fails, the daily cron retries it.
+  // Agreements from an application invite also ask for the security deposit
+  // to hold the room (once). If this send fails, the daily cron retries it.
   const deposit = await sendDepositRequestEmail(supabase, request.id).catch(
     (e) => ({ sent: false as const, reason: "send_failed" as const, error: String(e) }),
   );

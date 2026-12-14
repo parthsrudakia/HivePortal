@@ -19,11 +19,7 @@ import {
   type SigningRequestRow,
 } from "./agreement-tally";
 import { OperatorSignatureCard } from "./operator-signature-card";
-import {
-  ApplicationInvites,
-  type InviteRow,
-  type InviteUnitOption,
-} from "./application-invites";
+import { ApplicationInvites, type InviteRow } from "./application-invites";
 import {
   effectiveStatus,
   formatUsd,
@@ -128,9 +124,11 @@ export default async function AgreementsPage() {
     supabase
       .from("application_invites")
       .select(
-        "id, token, property_id, room_id, applicant_email, applicant_name, rent, security_deposit, status, expires_at, created_at, used_at, claimed_at, tenant_name, tenant_email, deposit_email_sent_at",
+        "id, token, property_id, room_id, applicant_email, applicant_name, rent, security_deposit, status, expires_at, created_at, used_at, claimed_at, tenant_name, tenant_email, deposit_email_sent_at, room_pick",
       )
       .or(`status.eq.sent,created_at.gte.${addDaysISO(todayISO(), -30)}`)
+      // Room picks from hiveny.com are listed too (marked Website), so the
+      // team can see one that is holding a room and cancel it.
       .order("created_at", { ascending: false })
       .limit(100),
   ]);
@@ -251,13 +249,18 @@ export default async function AgreementsPage() {
   const confirmedById = new Map(
     (addressRows ?? []).map((a) => [a.property_id, a.full_address]),
   );
-  const roomsByProperty = new Map<string, { id: string; roomNumber: string }[]>();
+  // One form for Download, Send agreement and Send application link. Each
+  // room carries its total rent (base + services), which prefills the rent
+  // and a one-month deposit.
+  const roomsByProperty = new Map<string, PropertyOption["rooms"]>();
+  const roomById = new Map<string, string>();
   for (const r of roomRows ?? []) {
     const number = r.room_number?.trim();
     if (!number) continue;
+    roomById.set(r.id, roomLabel(number));
     roomsByProperty.set(r.property_id, [
       ...(roomsByProperty.get(r.property_id) ?? []),
-      { id: r.id, roomNumber: number },
+      { id: r.id, roomNumber: number, totalRent: r.total_rent },
     ]);
   }
   const propertyOptions: PropertyOption[] = (propertyRows ?? []).map((p) => ({
@@ -265,36 +268,10 @@ export default async function AgreementsPage() {
     label: `${p.building_name?.trim() || p.street_address} · Apt ${p.unit_number}`,
     address: confirmedById.get(p.id) ?? composeFullAddress(p).full_address,
     isNewYork: p.is_new_york,
+    archived: p.archived_at != null,
     rooms: roomsByProperty.get(p.id) ?? [],
   }));
-
-  // Application links: units still in service, each room with its total
-  // rent as the default (the deposit defaults to the same).
-  const roomsWithRent = new Map<string, InviteUnitOption["rooms"]>();
-  const roomById = new Map<string, string>();
-  for (const r of roomRows ?? []) {
-    const number = r.room_number?.trim();
-    if (!number) continue;
-    roomById.set(r.id, roomLabel(number));
-    roomsWithRent.set(r.property_id, [
-      ...(roomsWithRent.get(r.property_id) ?? []),
-      { id: r.id, label: roomLabel(number), rent: r.total_rent },
-    ]);
-  }
-  const inviteUnits: InviteUnitOption[] = (propertyRows ?? [])
-    .filter((p) => p.archived_at == null && (roomsWithRent.get(p.id)?.length ?? 0) > 0)
-    .map((p) => ({
-      id: p.id,
-      label: `${p.building_name?.trim() || p.street_address} · Apt ${p.unit_number}`,
-      isNewYork: p.is_new_york,
-      rooms: roomsWithRent.get(p.id) ?? [],
-    }));
-  const unitById = new Map(inviteUnits.map((u) => [u.id, u.label]));
-  for (const p of propertyRows ?? []) {
-    if (!unitById.has(p.id)) {
-      unitById.set(p.id, `${p.building_name?.trim() || p.street_address} · Apt ${p.unit_number}`);
-    }
-  }
+  const unitById = new Map(propertyOptions.map((p) => [p.id, p.label]));
   const shortDate = (iso: string) =>
     new Date(iso).toLocaleDateString("en-US", {
       timeZone: APP_TIME_ZONE,
@@ -325,6 +302,7 @@ export default async function AgreementsPage() {
         i.tenant_email != null &&
         i.tenant_email.trim().toLowerCase() !== i.applicant_email.trim().toLowerCase(),
       depositEmailSent: i.deposit_email_sent_at != null,
+      roomPick: i.room_pick === true,
     };
   });
 
@@ -337,9 +315,9 @@ export default async function AgreementsPage() {
           <span className="font-display text-accent-text">Agreements</span>
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Generate a sublease agreement PDF, or email it to the tenant with a
-          48-hour online signing link. New York units go out plain; everything
-          else includes the Hive letterhead.
+          Download a sublease agreement, email it for signing with a 48-hour
+          link, or send an application link. New York units go out plain;
+          everything else includes the Hive letterhead.
         </p>
       </header>
 
@@ -347,14 +325,14 @@ export default async function AgreementsPage() {
 
       <AgreementTally requests={requests} assignOptions={assignOptions} />
 
-      <ApplicationInvites units={inviteUnits} invites={invites} />
-
       <AgreementGenerator
         prefills={prefills}
         propertyOptions={propertyOptions}
         defaultAgreementDate={todayISO()}
         hasOperatorSignature={operatorSignatureUrl !== null}
       />
+
+      <ApplicationInvites invites={invites} />
     </div>
   );
 }

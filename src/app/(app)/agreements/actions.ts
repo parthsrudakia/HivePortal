@@ -12,6 +12,7 @@ import {
 } from "@/lib/agreement-send";
 import { assertSection } from "@/lib/section-access";
 import { cancelInvite, createInvite } from "@/lib/application-invites";
+import { NY_MISMATCH_ERROR, looksLikeNewYork } from "@/lib/ny-address";
 import { zUuidArray } from "@/lib/validation";
 
 // Matches the pad's client-side cap; a real signature PNG is a few KB.
@@ -72,10 +73,10 @@ export type SendToTenantPayload = {
   agreementDate: string;
   proRateRent?: string;
   recipientEmail: string;
-  inNewYork: boolean;
-  /** Property picked from the portal's list — the address must always resolve
-   *  to an existing property; passing the id skips address re-matching. */
-  propertyId?: string;
+  /** Property picked from the portal's list. Required: New York or not (the
+   *  mailbox and the letterhead) is read from this unit, never chosen on the
+   *  form. */
+  propertyId: string;
   /** Optional extra paragraph in the cover email — send-time only, not
    *  stored, not in the PDF, not repeated by a resend. */
   note?: string;
@@ -98,7 +99,7 @@ export async function sendAgreementToTenant(
   payload: SendToTenantPayload,
 ): Promise<ActionResult & { transfer?: AgreementTransferOutcome }> {
   await assertSection("agreements");
-  const { user } = await requireUser();
+  const { supabase, user } = await requireUser();
   if (!user) return { ok: false, error: "Not signed in." };
 
   const recipient = payload.recipientEmail.trim();
@@ -129,11 +130,22 @@ export async function sendAgreementToTenant(
   if (payload.leaseEndDate <= payload.leaseStartDate) {
     return { ok: false, error: "Lease end date must be after the start date." };
   }
-  if (typeof payload.inNewYork !== "boolean") {
-    return { ok: false, error: "Choose New York or non-New York branding." };
+  if (!payload.propertyId || !UUID_RE.test(payload.propertyId)) {
+    return { ok: false, error: "Pick the unit from the list." };
   }
-  if (payload.propertyId && !UUID_RE.test(payload.propertyId)) {
-    return { ok: false, error: "Invalid property id." };
+  const { data: property, error: propertyError } = await supabase
+    .from("properties")
+    .select("is_new_york")
+    .eq("id", payload.propertyId)
+    .maybeSingle();
+  if (propertyError) {
+    return { ok: false, error: "Couldn't load the unit. Try again in a moment." };
+  }
+  if (!property) return { ok: false, error: "That unit isn't in the portal." };
+  // The unit's flag picks the branding; an address in New York on a unit set
+  // as New Jersey would go out branded from Outlook, so stop and have it fixed.
+  if (!property.is_new_york && looksLikeNewYork(payload.propertyAddress)) {
+    return { ok: false, error: NY_MISMATCH_ERROR };
   }
   if (payload.roomId && !UUID_RE.test(payload.roomId)) {
     return { ok: false, error: "Invalid room id." };
@@ -155,8 +167,8 @@ export async function sendAgreementToTenant(
     agreementDate: payload.agreementDate,
     proRateRent: proRate ?? undefined,
     recipientEmail: recipient,
-    inNewYork: payload.inNewYork,
-    propertyId: payload.propertyId || undefined,
+    inNewYork: property.is_new_york === true,
+    propertyId: payload.propertyId,
     roomId: payload.roomId || undefined,
     note,
   });

@@ -11,7 +11,7 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-key";
 
 const { FakeDb } = await import("./testing/fake-supabase");
-const { halfDeposit, retryDepositRequestEmails, sendDepositRequestEmail } = await import(
+const { depositAmount, retryDepositRequestEmails, sendDepositRequestEmail } = await import(
   "./application-deposit"
 );
 
@@ -53,33 +53,36 @@ beforeEach(() => {
   gmail.mockResolvedValue({ ok: true, id: "msg-2" });
 });
 
-describe("half the deposit", () => {
+describe("the deposit amount", () => {
   it.each([
-    ["1850", "$925"],
-    ["1875", "$937.50"],
-    ["$1,875.00", "$937.50"],
-    [2101, "$1,050.50"],
+    ["1850", "$1,850"],
+    ["$1,875.50", "$1,875.50"],
+    [2101, "$2,101"],
   ])("%s → %s", (deposit, expected) => {
-    expect(halfDeposit(deposit)).toBe(expected);
+    expect(depositAmount(deposit)).toBe(expected);
   });
 
   it("is null without a usable deposit", () => {
-    expect(halfDeposit(undefined)).toBeNull();
-    expect(halfDeposit("0")).toBeNull();
-    expect(halfDeposit("abc")).toBeNull();
+    expect(depositAmount(undefined)).toBeNull();
+    expect(depositAmount("0")).toBeNull();
+    expect(depositAmount("abc")).toBeNull();
   });
 });
 
 describe("deposit request after signing", () => {
-  it("emails the invited applicant once, with half the deposit, on the agreement's mailbox", async () => {
+  it("emails the invited applicant once, asking for the security deposit, on the agreement's mailbox", async () => {
     const fake = new FakeDb({ application_invites: [invite()], agreement_requests: [request()] });
     expect(await sendDepositRequestEmail(fake.client(), "req-1")).toEqual({ sent: true });
     expect(outlook).toHaveBeenCalledTimes(1);
     const mail = outlook.mock.calls[0][0];
     expect(mail.to).toBe("invited@example.com");
     expect(mail.text).toContain(
-      "Thanks for signing. To reserve the room and take it off the market, please send half of the security deposit ($925) by Zelle to Vineet.Dutta@hiveNY.com. If you don't use Zelle, reach out to Vinny to discuss other payment options.",
+      "Thanks for signing. To reserve the room and take it off the market, please send your security deposit by Zelle to Vineet.Dutta@hiveNY.com. If you don't use Zelle, reach out to Vinny to discuss other payment options.",
     );
+    // No half or full amount in the email (Vinny, 12 Dec 2026).
+    expect(mail.text).not.toMatch(/half|\$\d/i);
+    // The Zelle address is a link (Parth, 14 Dec 2026).
+    expect(mail.html).toContain('<a href="mailto:Vineet.Dutta@hiveNY.com"');
     expect(gmail).not.toHaveBeenCalled();
     expect(fake.rows("application_invites")[0].deposit_email_sent_at).toBeTruthy();
     expect(logEmail).toHaveBeenCalledWith(expect.objectContaining({ type: "application_deposit", status: "sent" }));
@@ -95,7 +98,7 @@ describe("deposit request after signing", () => {
     });
     expect(await sendDepositRequestEmail(fake.client(), "req-1")).toEqual({ sent: true });
     expect(gmail).toHaveBeenCalledTimes(1);
-    expect(gmail.mock.calls[0][0].text).toContain("($937.50)");
+    expect(gmail.mock.calls[0][0].text).toContain("please send your security deposit by Zelle");
     expect(outlook).not.toHaveBeenCalled();
   });
 
