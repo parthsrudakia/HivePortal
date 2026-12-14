@@ -329,7 +329,13 @@ export function depositRequestEmailTemplate(opts: { tenantName: string }): {
 } {
   const firstName = opts.tenantName.trim().split(/\s+/)[0] || "there";
   const subject = "Reserve your room";
-  const message = `Thanks for signing. To reserve the room and take it off the market, please send your security deposit by Zelle to Vineet.Dutta@hiveNY.com. If you don't use Zelle, reach out to Vinny to discuss other payment options.`;
+  const zelle = "Vineet.Dutta@hiveNY.com";
+  const message = `Thanks for signing. To reserve the room and take it off the market, please send your security deposit by Zelle to ${zelle}. If you don't use Zelle, reach out to Vinny to discuss other payment options.`;
+  // The Zelle address is a link, so it's one tap to copy (Parth, 14 Dec 2026).
+  const htmlMessage = escapeHtml(message).replace(
+    escapeHtml(zelle),
+    `<a href="mailto:${zelle}" style="color:#b7791f; font-weight:600; text-decoration:underline;">${zelle}</a>`,
+  );
   const text = `Hi ${firstName},
 
 ${message}
@@ -342,7 +348,7 @@ Hive`;
     <div style="height:6px; background:#d4920b;"></div>
     <div style="padding:24px 20px; color:#1a1a18; line-height:1.55; font-size:15px;">
       <p style="margin:0 0 14px;">Hi ${escapeHtml(firstName)},</p>
-      <p style="margin:0 0 14px;">${escapeHtml(message)}</p>
+      <p style="margin:0 0 14px;">${htmlMessage}</p>
       <p style="margin:18px 0 0;">Best,<br/>Vineet<br/><span style="color:#8a8378;">Hive</span></p>
     </div>
   </div>

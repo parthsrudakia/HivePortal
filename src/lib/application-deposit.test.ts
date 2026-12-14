@@ -81,6 +81,8 @@ describe("deposit request after signing", () => {
     );
     // No half or full amount in the email (Vinny, 12 Dec 2026).
     expect(mail.text).not.toMatch(/half|\$\d/i);
+    // The Zelle address is a link (Parth, 14 Dec 2026).
+    expect(mail.html).toContain('<a href="mailto:Vineet.Dutta@hiveNY.com"');
     expect(gmail).not.toHaveBeenCalled();
     expect(fake.rows("application_invites")[0].deposit_email_sent_at).toBeTruthy();
     expect(logEmail).toHaveBeenCalledWith(expect.objectContaining({ type: "application_deposit", status: "sent" }));
