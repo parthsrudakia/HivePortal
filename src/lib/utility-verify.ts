@@ -136,6 +136,8 @@ const SUFFIXES: Record<string, string> = {
 const tokens = (s: string) =>
   s
     .toLowerCase()
+    // Utilities print the boulevard's full name; the portal stores "JFK".
+    .replace(/\bjohn\s+f\.?\s+kennedy\b/g, "jfk")
     .replace(/[^a-z0-9#]+/g, " ")
     .replace(/#/g, " ")
     .split(" ")
@@ -148,7 +150,9 @@ const unitToken = (u: string) =>
 /**
  * Deterministic service-address → unit match: the unit's street tokens must
  * appear in order in the address, and the unit number must appear after
- * them. Returns an id only when exactly one unit matches.
+ * them. Only the street line of the unit's saved address counts: some are
+ * stored with ", City, ST zip" after it, and a statement puts the unit
+ * number in between. Returns an id only when exactly one unit matches.
  */
 export function matchUnitByAddress(
   address: string | null,
@@ -157,7 +161,7 @@ export function matchUnitByAddress(
   if (!address) return null;
   const addr = tokens(address);
   const hits = units.filter((u) => {
-    const street = tokens(u.street_address);
+    const street = tokens(u.street_address.split(",")[0]);
     if (street.length === 0) return false;
     let at = -1;
     for (let i = 0; i + street.length <= addr.length; i++) {
