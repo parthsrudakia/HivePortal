@@ -30,6 +30,7 @@ export function ReminderExcludeFilter({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -63,6 +64,18 @@ export function ReminderExcludeFilter({
     }
     onChange(next);
   };
+  // Who will actually be reminded: everyone owing, minus the exclusions.
+  const remaining = tenants.filter((t) => !excluded.has(t.id));
+  const copyRemaining = async () => {
+    const text = remaining.map((t) => `${t.name}\t${fmt(t.balance)}`).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
   const toggle = (id: string) => {
     const next = new Set(excluded);
     if (next.has(id)) next.delete(id);
@@ -88,11 +101,8 @@ export function ReminderExcludeFilter({
 
       {open && (
         <div className="absolute left-0 z-30 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-xl bg-white p-3 shadow-lg ring-1 ring-stone/40">
-          <p className="text-xs text-muted">
-            Ticked tenants are skipped by both the email and text reminders.
-          </p>
           <label
-            className={`mt-2 flex items-start gap-2 rounded-lg bg-cream px-2 py-1.5 text-sm text-ink ${
+            className={`flex items-start gap-2 rounded-lg bg-cream px-2 py-1.5 text-sm text-ink ${
               utilityIds.length === 0 ? "opacity-50" : "cursor-pointer"
             }`}
           >
@@ -139,15 +149,26 @@ export function ReminderExcludeFilter({
               <li className="px-2 py-1.5 text-sm text-muted">No matches.</li>
             )}
           </ul>
-          {excluded.size > 0 && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-stone/30 pt-2">
             <button
               type="button"
-              onClick={() => onChange(new Set())}
-              className="mt-2 text-xs font-medium text-accent-text underline underline-offset-2 hover:text-accent-dark"
+              onClick={copyRemaining}
+              disabled={remaining.length === 0}
+              title="Copies the name and balance of every tenant who will be reminded, after exclusions"
+              className="rounded-full border border-stone bg-white px-3 py-1 text-xs font-medium text-ink transition hover:bg-warm disabled:opacity-50"
             >
-              Clear exclusions
+              {copied ? "Copied" : `Copy list (${remaining.length})`}
             </button>
-          )}
+            {excluded.size > 0 && (
+              <button
+                type="button"
+                onClick={() => onChange(new Set())}
+                className="text-xs font-medium text-accent-text underline underline-offset-2 hover:text-accent-dark"
+              >
+                Clear exclusions
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
