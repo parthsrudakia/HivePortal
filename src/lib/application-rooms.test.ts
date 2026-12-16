@@ -381,58 +381,78 @@ describe("completing a paid application for a picked room", () => {
 describe("one room, one applicant", () => {
   const other = { website_application_id: 88, email: "sam@example.com", full_name: "Sam Second" };
 
-  it("hides and refuses a room once another application has its agreement out", async () => {
+  it("keeps the room listed after another application's agreement went out, and sends the next applicant theirs (Vinny, 16 Dec)", async () => {
     const fake = db();
     const send = fakeSend(fake);
     await completeRoomApplication(fake.client(), body(), deps(send));
 
     const ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
-    expect(ids).not.toContain(R_AVAILABLE);
+    expect(ids).toContain(R_AVAILABLE);
     const second = await completeRoomApplication(fake.client(), body(other), deps(send));
-    expect(second.httpStatus).toBe(400);
-    expect(second.body).toEqual({ ok: false, status: "room_unavailable", error: "That room is no longer available." });
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(second.body).toMatchObject({ ok: true, status: "sent" });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0]).toMatchObject({ roomId: R_AVAILABLE, recipientEmail: "sam@example.com" });
   });
 
-  it("counts an open application link for the room, but not an expired one", async () => {
+  it("a link the team sent doesn't hide the room", async () => {
     const fake = db();
     fake.rows("application_invites").push({
       id: "inv-other",
       token: "other-token",
       room_id: R_AVAILABLE,
       status: "sent",
+      room_pick: false,
       expires_at: "2026-12-10T00:00:00Z",
       claimed_at: null,
       website_application_id: null,
     });
-    let ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
-    expect(ids).not.toContain(R_AVAILABLE);
-
-    fake.rows("application_invites")[0].expires_at = "2026-12-01T00:00:00Z";
-    ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
+    const ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
     expect(ids).toContain(R_AVAILABLE);
   });
 
-  it("frees the room when the unsigned agreement expires", async () => {
+  it("an agreement waiting for its signature doesn't hide the room or stop the next applicant's", async () => {
     const fake = db();
     fake.rows("agreement_requests").push({
-      id: "req-old",
+      id: "req-ilya",
       room_id: R_AVAILABLE,
+      recipient_email: "ilya@example.com",
       status: "pending",
-      expires_at: "2026-12-07T00:00:00Z",
+      expires_at: "2026-12-10T00:00:00Z",
       signed_at: null,
       input: { leaseStartDate: "2026-12-10" },
       assigned_tenancy_id: null,
     });
     const ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
     expect(ids).toContain(R_AVAILABLE);
+    const send = fakeSend(fake);
+    const res = await completeRoomApplication(fake.client(), body(other), deps(send));
+    expect(res.body).toMatchObject({ ok: true, status: "sent" });
+  });
+
+  it("another application's agreement being sent right now hides the room until it has gone out", async () => {
+    const fake = db();
+    fake.rows("application_invites").push({
+      id: "inv-pick",
+      token: "pick-token",
+      room_id: R_AVAILABLE,
+      status: "sent",
+      room_pick: true,
+      expires_at: new Date(NOW.getTime() + 20 * 60_000).toISOString(),
+      claimed_at: NOW.toISOString(),
+      website_application_id: "77",
+    });
+    let ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
+    expect(ids).not.toContain(R_AVAILABLE);
+    fake.rows("application_invites")[0].status = "used";
+    ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
+    expect(ids).toContain(R_AVAILABLE);
   });
 
   it.each([
-    ["the next tenant signed, not booked into the portal yet", "2026-12-20", null, false],
+    ["the next tenant signed, not booked into the portal yet", "2026-12-20", null, true],
     ["the current tenant's own agreement", "2026-06-01", null, true],
     ["a signed agreement already linked to a tenancy", "2026-12-20", "ten-1", true],
-  ])("for a room freeing up, %s", async (_label, leaseStart, tenancy, listed) => {
+  ])("for a room still in Inventory, %s doesn't hide it", async (_label, leaseStart, tenancy, listed) => {
     const fake = db();
     fake.rows("agreement_requests").push({
       id: "req-signed",
@@ -668,7 +688,7 @@ describe("one room, one applicant (second review)", () => {
     expect(fake.rows("application_invites")[0]).toMatchObject({ status: "used", agreement_request_id: "req-early" });
   });
 
-  it("a just-vacated room isn't held by the departed tenant's own agreement", async () => {
+  it("signed agreements never hide a room still in Inventory, old or current", async () => {
     const fake = db();
     const signed = (leaseEndDate: string) => ({
       id: `req-${leaseEndDate}`,
@@ -683,10 +703,11 @@ describe("one room, one applicant (second review)", () => {
     let ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
     expect(ids).toContain(R_AVAILABLE);
 
-    // A lease still running (not booked into the portal) does hold it.
+    // A lease still running (not booked into the portal) doesn't either: the
+    // room is in Inventory, so it's on offer until the team takes it out.
     fake.rows("agreement_requests").push(signed("2027-03-05"));
     ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);
-    expect(ids).not.toContain(R_AVAILABLE);
+    expect(ids).toContain(R_AVAILABLE);
   });
 
   it("checks more rooms than one query can carry", async () => {
@@ -699,6 +720,7 @@ describe("one room, one applicant (second review)", () => {
       id: "inv-x",
       room_id: many[120].id,
       status: "sent",
+      room_pick: true,
       expires_at: "2026-12-20T00:00:00Z",
     });
     const ids = (await listApplicationRooms(fake.client(), TODAY, NOW)).map((r) => r.room_id);

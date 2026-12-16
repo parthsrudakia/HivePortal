@@ -5,8 +5,10 @@
  *
  * Only New Jersey rooms that are in Inventory or waiting for a tenant to be
  * added (Listings to fill), numbered, priced, with a complete agreement
- * address and not already spoken for (src/lib/application-rooms.ts). New
- * York rooms never appear: their agreements stay manual.
+ * address. A room stays listed while it is in Inventory, even with an
+ * agreement out for it; only another application's agreement being sent at
+ * that moment hides it (src/lib/application-rooms.ts). New York rooms never
+ * appear: their agreements stay manual.
  *
  * 200 { as_of, first_month: { full_month_until_day }, rooms: [{ room_id,
  * property_id, building_name, street_address, unit_number, room_number,
