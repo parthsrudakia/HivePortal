@@ -9,7 +9,13 @@ export type ReminderInfo = {
   /** Active tenants who still owe rent for the current month. */
   outstandingCount: number;
   /** Those same tenants, for the bulk reminder's exclude filter. */
-  outstandingTenants: { id: string; name: string; balance: number }[];
+  outstandingTenants: {
+    id: string;
+    name: string;
+    balance: number;
+    /** All they owe is utility overage charged this calendar month. */
+    utilityOnly: boolean;
+  }[];
   /** When the monthly "to all" reminder last went out (cron). */
   lastGeneralText: string | null;
   /** When balance reminders last went out (any channel), with recipient count. */
@@ -116,6 +122,30 @@ export async function getReminderInfo(
   }
   const outstandingCount = owing.size;
 
+  // Tenants whose whole balance is utility overage charged this calendar
+  // month: without those charges they would owe nothing. The filter can skip
+  // them in one click (the charge email already asked them to pay it with
+  // next month's rent).
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const utilityOnly = new Set<string>();
+  for (const [tenantId, balance] of owing) {
+    let utilityThisMonth = 0;
+    for (const i of tl.inputs.get(tenantId) ?? []) {
+      for (const c of i.charges) {
+        if (
+          c.kind === "utility_overage" &&
+          c.charged_on >= monthStart &&
+          c.charged_on <= today
+        ) {
+          utilityThisMonth += Number(c.amount);
+        }
+      }
+    }
+    if (utilityThisMonth > 0 && balance <= utilityThisMonth + 0.01) {
+      utilityOnly.add(tenantId);
+    }
+  }
+
   // Names for the exclude filter. A failed lookup just shows a blank picker;
   // it never touches the count or the send itself.
   let outstandingTenants: ReminderInfo["outstandingTenants"] = [];
@@ -125,7 +155,12 @@ export async function getReminderInfo(
       .select("id, full_name")
       .in("id", [...owing.keys()]);
     outstandingTenants = (names ?? [])
-      .map((t) => ({ id: t.id, name: t.full_name, balance: owing.get(t.id) ?? 0 }))
+      .map((t) => ({
+        id: t.id,
+        name: t.full_name,
+        balance: owing.get(t.id) ?? 0,
+        utilityOnly: utilityOnly.has(t.id),
+      }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 

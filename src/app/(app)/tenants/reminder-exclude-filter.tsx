@@ -2,7 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 
-export type OwingTenant = { id: string; name: string; balance: number };
+export type OwingTenant = {
+  id: string;
+  name: string;
+  balance: number;
+  /** All they owe is utility overage charged this calendar month. */
+  utilityOnly?: boolean;
+};
 
 const fmt = (n: number) =>
   `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -44,6 +50,19 @@ export function ReminderExcludeFilter({
 
   const q = query.trim().toLowerCase();
   const shown = q ? tenants.filter((t) => t.name.toLowerCase().includes(q)) : tenants;
+  // One-click group: everyone whose whole balance is this month's utility
+  // charge. Ticked when all of them are excluded.
+  const utilityIds = tenants.filter((t) => t.utilityOnly).map((t) => t.id);
+  const allUtilityExcluded =
+    utilityIds.length > 0 && utilityIds.every((id) => excluded.has(id));
+  const toggleUtility = () => {
+    const next = new Set(excluded);
+    for (const id of utilityIds) {
+      if (allUtilityExcluded) next.delete(id);
+      else next.add(id);
+    }
+    onChange(next);
+  };
   const toggle = (id: string) => {
     const next = new Set(excluded);
     if (next.has(id)) next.delete(id);
@@ -72,6 +91,23 @@ export function ReminderExcludeFilter({
           <p className="text-xs text-muted">
             Ticked tenants are skipped by both the email and text reminders.
           </p>
+          <label
+            className={`mt-2 flex items-start gap-2 rounded-lg bg-cream px-2 py-1.5 text-sm text-ink ${
+              utilityIds.length === 0 ? "opacity-50" : "cursor-pointer"
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={allUtilityExcluded}
+              disabled={utilityIds.length === 0}
+              onChange={toggleUtility}
+              className="mt-0.5 accent-accent"
+            />
+            <span>
+              Exclude tenants who only owe this month&apos;s utility charge
+              <span className="text-muted"> ({utilityIds.length})</span>
+            </span>
+          </label>
           <input
             type="search"
             value={query}
@@ -89,7 +125,12 @@ export function ReminderExcludeFilter({
                     onChange={() => toggle(t.id)}
                     className="accent-accent"
                   />
-                  <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {t.name}
+                    {t.utilityOnly && (
+                      <span className="ml-1 text-xs text-muted">· utility only</span>
+                    )}
+                  </span>
                   <span className="tabular-nums text-xs text-muted">{fmt(t.balance)}</span>
                 </label>
               </li>
