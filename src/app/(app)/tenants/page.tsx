@@ -14,6 +14,7 @@ import {
   tenantLedger,
 } from "@/lib/rent-data";
 import { addDaysISO, todayISO } from "@/lib/date";
+import { billsByUnit, utilityCoverage } from "@/lib/utility-coverage";
 import { isMaster } from "@/lib/access";
 import { OverageAlertsPopup, type OverageAlert } from "./overage-alerts";
 import { FormerTenants, type FormerTenantRow } from "./former-tenants";
@@ -31,6 +32,7 @@ import {
 import {
   getActiveTenancies,
   getAllProperties,
+  getCoverageBills,
   getEndedTenancies,
   getUpcomingTenancies,
   getOverageAlerts,
@@ -215,14 +217,27 @@ async function RentKpisSection() {
 }
 
 async function SideListsSection() {
-  const [endedRes, upcomingRes, activeRes, sidecars, tl] =
+  const [endedRes, upcomingRes, activeRes, sidecars, tl, coverageBills] =
     await Promise.all([
       getEndedTenancies(),
       getUpcomingTenancies(),
       getActiveTenancies(),
       getSidecars(),
       getTenantLedgers(),
+      getCoverageBills(),
     ]);
+  const unitBills = billsByUnit(coverageBills);
+  // Are the unit's electric/gas bills in for the whole stay, so the balance
+  // can be settled without another overage landing later?
+  const coverageFor = (t: EndedRow) => {
+    const room = one(t.rooms);
+    if (!room || !t.move_out_date) return undefined;
+    return utilityCoverage(unitBills.get(room.property_id ?? "") ?? [], {
+      startDate: t.start_date,
+      moveOutDate: t.move_out_date,
+      hasAc: room.has_ac,
+    });
+  };
   // Money integrity: a failed tenancy read throws instead of rendering a
   // tracker with rows (and their balances) silently missing.
   for (const [what, res] of [
@@ -258,6 +273,8 @@ async function SideListsSection() {
       | {
           room_number: string | null;
           pending_tenant: boolean;
+          has_ac: boolean;
+          property_id: string | null;
           properties:
             | { building_name: string | null; street_address: string; unit_number: string }
             | { building_name: string | null; street_address: string; unit_number: string }[]
@@ -266,6 +283,8 @@ async function SideListsSection() {
       | {
           room_number: string | null;
           pending_tenant: boolean;
+          has_ac: boolean;
+          property_id: string | null;
           properties:
             | { building_name: string | null; street_address: string; unit_number: string }
             | { building_name: string | null; street_address: string; unit_number: string }[]
@@ -303,6 +322,7 @@ async function SideListsSection() {
         unitLabel: property ? unitLabel(property) : null,
         roomLabel: room?.room_number ?? null,
         movedOut: t.move_out_date,
+        utilities: coverageFor(t),
         balance: netBalance,
         dismissed: !!t.balance_dismissed_at,
       };
@@ -464,6 +484,7 @@ async function SideListsSection() {
         moveOutDate: t.move_out_date as string,
         monthlyRent: Number(t.monthly_rent),
         roomStatus: roomStatusFor(t),
+        utilities: coverageFor(t),
         // Tenant-wide, like the balance: deposit charged ± what's owed.
         refund: tenant?.id
           ? depositReturn(

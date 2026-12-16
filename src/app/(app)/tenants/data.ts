@@ -7,7 +7,13 @@
 
 import { cache } from "react";
 import { getCachedClient } from "@/lib/supabase/server";
-import { fetchLedgerSidecars, fetchTenantLedgers, tenantLedger } from "@/lib/rent-data";
+import {
+  allLedgerRows,
+  fetchLedgerSidecars,
+  fetchTenantLedgers,
+  tenantLedger,
+} from "@/lib/rent-data";
+import type { CoverageBill } from "@/lib/utility-coverage";
 import { computeLedger, rateForMonthISO } from "@/lib/rent";
 import { todayISO, currentRentCycle } from "@/lib/date";
 import { getReminderInfo } from "./reminder-info";
@@ -87,7 +93,7 @@ export const getEndedTenancies = cache(async () => {
       `id, monthly_rent, first_month_rent, last_month_rent, security_deposit, start_date, move_out_date, paused_at,
        balance_dismissed_at, room_id,
        tenants(id, full_name),
-       rooms(room_number, pending_tenant,
+       rooms(room_number, pending_tenant, has_ac, property_id,
              properties(building_name, street_address, unit_number)),
        payments(amount, paid_on, payment_type)`,
     )
@@ -119,6 +125,24 @@ export const getOverageAlerts = cache(async () => {
     .select("id, tenant_name, unit_label, amount, period_label")
     .is("acknowledged_at", null)
     .order("created_at", { ascending: true });
+});
+
+// Every utility bill, for the "utility coverage" note on the move-out lists.
+// Paged with an exact count: a truncated read could hide an uncharged bill
+// and call a tenant's utilities covered when they are not.
+export const getCoverageBills = cache(async () => {
+  const supabase = await getCachedClient();
+  return allLedgerRows<CoverageBill>("utility bills", (from, to) =>
+    supabase
+      .from("utility_bills")
+      .select(
+        "property_id, utility_type, period_start, period_end, overage_dismissed, overage_charged_at, utility_bill_charges(id, kind, description, amount)",
+        { count: "exact" },
+      )
+      .order("id")
+      .range(from, to)
+      .returns<CoverageBill[]>(),
+  );
 });
 
 // Ad-hoc charges + credit allocations feed the running ledger balance.

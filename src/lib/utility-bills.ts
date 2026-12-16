@@ -103,7 +103,7 @@ export const OVERAGE_THRESHOLD = 200;
 // trash bills are never charged to tenants.
 const ENERGY_CHARGE = /electric|gas|\bkwh\b|\btherm/i;
 
-export function isEnergyBill(b: BillRow): boolean {
+export function isEnergyBill(b: Pick<BillRow, "utility_type" | "utility_bill_charges">): boolean {
   return (
     b.utility_type === "electric" ||
     b.utility_type === "gas" ||
@@ -113,13 +113,13 @@ export function isEnergyBill(b: BillRow): boolean {
   );
 }
 
-export function usageTotal(b: BillRow): number {
+export function usageTotal(b: Pick<BillRow, "utility_bill_charges">): number {
   return b.utility_bill_charges
     .filter((c) => c.kind === "current")
     .reduce((s, c) => s + Number(c.amount), 0);
 }
 
-export function isOverThreshold(b: BillRow): boolean {
+export function isOverThreshold(b: Pick<BillRow, "utility_type" | "utility_bill_charges">): boolean {
   // Compare in whole cents: usageTotal is a float sum, and an exactly-$200
   // bill can come out as 200.00000000000003.
   return isEnergyBill(b) && Math.round(usageTotal(b) * 100) > OVERAGE_THRESHOLD * 100;

@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { formatDate } from "@/lib/date";
+import type { UtilityCoverage } from "@/lib/utility-coverage";
+import { UtilityCoverageNote } from "./utility-coverage-note";
 
 export type UpcomingMoveOutRow = {
   tenancyId: string;
@@ -11,6 +13,8 @@ export type UpcomingMoveOutRow = {
   monthlyRent: number;
   /** Past move-outs only: what has happened to the room since. */
   roomStatus?: RoomStatus;
+  /** Past move-outs only: are the unit's utility bills in for the stay? */
+  utilities?: UtilityCoverage;
   /** Past move-outs only: deposit to give back (deposit charged ± balance). */
   refund?: {
     deposit: number;
@@ -166,6 +170,9 @@ export function UpcomingMoveOuts({
                 <p className="mt-1 text-xs">
                   <RoomStatusLine status={r.roomStatus} />
                 </p>
+              )}
+              {past && r.utilities && (
+                <UtilityCoverageNote coverage={r.utilities} />
               )}
             </div>
             {past && r.refund ? (

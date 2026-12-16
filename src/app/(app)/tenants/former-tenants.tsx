@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { formatDate } from "@/lib/date";
+import type { UtilityCoverage } from "@/lib/utility-coverage";
 import { dismissEndedBalance, settleEndedBalance } from "./actions";
+import { UtilityCoverageNote } from "./utility-coverage-note";
 
 export type FormerTenantRow = {
   tenancyId: string;
@@ -9,6 +11,8 @@ export type FormerTenantRow = {
   unitLabel: string | null;
   roomLabel: string | null;
   movedOut: string | null;
+  /** Are the unit's utility bills in for the stay? Undefined = unknown room. */
+  utilities?: UtilityCoverage;
   balance: number;
   dismissed: boolean;
 };
@@ -76,6 +80,7 @@ export function FormerTenants({
                 {[r.unitLabel, r.roomLabel].filter(Boolean).join(" · ") || "—"}
                 {r.movedOut && ` · moved out ${formatDate(r.movedOut)}`}
               </p>
+              {r.utilities && <UtilityCoverageNote coverage={r.utilities} />}
             </div>
             <span className="shrink-0 font-medium tabular-nums text-red-700">
               {fmtMoney(r.balance)}
