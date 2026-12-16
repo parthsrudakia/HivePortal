@@ -729,9 +729,20 @@ export type UtilityChargeNotice = {
   unitLabel: string;
   /** The rent month to include it with, e.g. "August" */
   nextMonthLabel: string;
+  /**
+   * The tenant moves out before that rent month, so there is no next rent
+   * payment to add it to: ask them to send it now.
+   */
+  payNow?: boolean;
   /** Signed link to the original bill statement, when available. */
   statementUrl: string | null;
 };
+
+function utilityChargeSubject(n: UtilityChargeNotice): string {
+  return n.payNow
+    ? "Utility charge — please send it now"
+    : `Utility charge — please include with your ${n.nextMonthLabel} rent`;
+}
 
 function utilityChargeText(n: UtilityChargeNotice, signoff: string): string {
   const amount = `$${n.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -739,7 +750,11 @@ function utilityChargeText(n: UtilityChargeNotice, signoff: string): string {
 
 Your unit's utility usage went over the monthly allowance, and your share of the bill comes to ${amount}* (${n.period}, ${n.unitLabel}). This has been added to your account.
 
-Please include it with your ${n.nextMonthLabel} rent payment.${
+${
+    n.payNow
+      ? "Since you are moving out, please send it now."
+      : `Please include it with your ${n.nextMonthLabel} rent payment.`
+  }${
     n.statementUrl ? `\n\nYou can see the bill here: ${n.statementUrl}` : ""
   }
 
@@ -751,7 +766,11 @@ ${signoff}`;
 /** The same notice as a text: no statement link, no sign-off name. */
 export function utilityChargeSmsText(n: UtilityChargeNotice): string {
   const amount = `$${n.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
-  return `Hi, your unit's utility usage went over the monthly allowance and your share of the bill is ${amount} (${n.period}). It has been added to your account. Please include it with your ${n.nextMonthLabel} rent payment. Thanks`;
+  return `Hi, your unit's utility usage went over the monthly allowance and your share of the bill is ${amount} (${n.period}). It has been added to your account. ${
+    n.payNow
+      ? "Since you are moving out, please send it now."
+      : `Please include it with your ${n.nextMonthLabel} rent payment.`
+  } Thanks`;
 }
 
 export async function sendUtilityChargeNotice(
@@ -759,7 +778,7 @@ export async function sendUtilityChargeNotice(
   n: UtilityChargeNotice,
 ): Promise<SendResult> {
   const amount = `$${n.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
-  const subject = `Utility charge — please include with your ${n.nextMonthLabel} rent`;
+  const subject = utilityChargeSubject(n);
   const text = utilityChargeText(n, "Thanks");
   const html = `<div style="margin:0; padding:20px 12px; background:#f5f2ed; font-family:'DM Sans',Arial,Helvetica,sans-serif;">
   <div style="max-width:480px; margin:0 auto; background:#fefdfb; border:1px solid #e8e3db; border-radius:16px; overflow:hidden;">
@@ -771,7 +790,11 @@ export async function sendUtilityChargeNotice(
         <p style="margin:0; font-size:12px; text-transform:uppercase; letter-spacing:0.06em; color:#8a8378;">Your share</p>
         <p style="margin:4px 0 0; font-size:24px; font-weight:600; color:#1a1a18;">${amount}*</p>
       </div>
-      <p style="margin:0; font-size:15px; color:#1a1a18; line-height:1.5;">Your unit&rsquo;s utility usage went over the monthly allowance, and this is your share of the bill. It has been added to your account &mdash; please include it with your <strong>${escapeHtml(n.nextMonthLabel)} rent payment</strong>.</p>
+      <p style="margin:0; font-size:15px; color:#1a1a18; line-height:1.5;">Your unit&rsquo;s utility usage went over the monthly allowance, and this is your share of the bill. It has been added to your account &mdash; ${
+        n.payNow
+          ? "since you are moving out, please <strong>send it now</strong>"
+          : `please include it with your <strong>${escapeHtml(n.nextMonthLabel)} rent payment</strong>`
+      }.</p>
       ${n.statementUrl ? `<p style="margin:16px 0 0;"><a href="${n.statementUrl}" style="font-size:14px; color:#9a6f08; font-weight:600;">View the bill statement →</a></p>` : ""}
       <p style="margin:16px 0 0; font-size:13px; color:#8a8378;">* The utility overage is divided among the tenants with AC in their room.</p>
       <p style="margin:16px 0 0; font-size:15px; color:#1a1a18;">Thanks</p>
@@ -788,7 +811,7 @@ export async function sendUtilityChargeNoticeGmail(
   to: string,
   n: UtilityChargeNotice,
 ): Promise<SendResult> {
-  const subject = `Utility charge — please include with your ${n.nextMonthLabel} rent`;
+  const subject = utilityChargeSubject(n);
   const text = utilityChargeText(n, "Thanks\nVinny");
   const tracked = trackedPlainText(text);
   const result = await sendGmailMessage({ to, subject, text, html: tracked.html });

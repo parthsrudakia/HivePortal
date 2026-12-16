@@ -741,7 +741,8 @@ function ChargeResults({
                     <li className="text-xs text-muted">
                       {r.notified} tenant{r.notified === 1 ? "" : "s"} notified
                       by email and text — asked to include the charge with next
-                      month&apos;s rent.
+                      month&apos;s rent, or to send it now if they are moving
+                      out.
                     </li>
                   )}
                   {(r.unreached ?? []).length > 0 && (

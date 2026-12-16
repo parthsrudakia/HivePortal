@@ -1117,6 +1117,8 @@ async function notifyOverageCharged(
   type Contact = { email: string | null; phone: string | null };
   type NoticeRow = {
     id: string;
+    tenant_id: string;
+    move_out_date: string | null;
     tenants: Contact | Contact[] | null;
     rooms:
       | { properties: { is_new_york: boolean } | { is_new_york: boolean }[] | null }
@@ -1125,7 +1127,9 @@ async function notifyOverageCharged(
   };
   const { data: tenancyRows } = await sb
     .from("tenancies")
-    .select("id, tenants(email, phone), rooms(properties(is_new_york))")
+    .select(
+      "id, tenant_id, move_out_date, tenants(email, phone), rooms(properties(is_new_york))",
+    )
     .in(
       "id",
       charged.map((c) => c.tenancyId),
@@ -1152,6 +1156,38 @@ async function notifyOverageCharged(
     timeZone: "UTC",
   });
 
+  // A tenant whose move-out date falls before next month has no next rent
+  // payment to add the charge to, so they are asked to send it now. Someone
+  // only changing rooms (another tenancy that runs into next month) is not.
+  const nextMonthStart = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+  const leavingRows = (tenancyRows ?? []).filter(
+    (r) => r.move_out_date != null && r.move_out_date < nextMonthStart,
+  );
+  const staying = new Set<string>();
+  if (leavingRows.length > 0) {
+    const { data: others, error: othersErr } = await sb
+      .from("tenancies")
+      .select("id, tenant_id, move_out_date")
+      .in(
+        "tenant_id",
+        leavingRows.map((r) => r.tenant_id),
+      )
+      .neq("status", "ended");
+    // If this lookup fails the notices still go out; a room-changer may then
+    // be asked to send now, which beats nobody hearing about the charge.
+    if (othersErr)
+      console.error("[utilities] move-out lookup failed:", othersErr.message);
+    const leavingIds = new Set(leavingRows.map((r) => r.id));
+    for (const o of others ?? []) {
+      if (leavingIds.has(o.id)) continue;
+      if (o.move_out_date == null || o.move_out_date >= nextMonthStart)
+        staying.add(o.tenant_id);
+    }
+  }
+  const payNowIds = new Set(
+    leavingRows.filter((r) => !staying.has(r.tenant_id)).map((r) => r.id),
+  );
+
   let notified = 0;
   const unreached: string[] = [];
   for (const c of charged) {
@@ -1166,6 +1202,7 @@ async function notifyOverageCharged(
       period: result.period,
       unitLabel: result.unit,
       nextMonthLabel,
+      payNow: payNowIds.has(c.tenancyId),
       statementUrl,
     };
     let reached = false;
