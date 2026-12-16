@@ -150,7 +150,7 @@ export async function ingestBill(
   // for the same account (catch-up statements re-covering a prior cycle).
   // Consecutive real cycles legitimately overlap by a couple of days at the
   // meter-read boundary (PSE&G: 5/14–6/15 then 6/13–7/15), so only an overlap
-  // of MORE THAN 7 days counts as a duplicate.
+  // of MORE THAN 7 days counts as a duplicate, or the exact same period.
   {
     const DUP_OVERLAP_DAYS = 7;
     const overlapDays = (
@@ -205,6 +205,10 @@ export async function ingestBill(
             !extracted.period_end ||
             !c.period_start ||
             !c.period_end ||
+            // The very same period is the same bill however short it is (a
+            // 7-day first bill never overlaps itself by MORE than 7 days).
+            (c.period_start === extracted.period_start &&
+              c.period_end === extracted.period_end) ||
             overlapDays(
               c.period_start,
               c.period_end,
