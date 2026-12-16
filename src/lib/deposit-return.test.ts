@@ -1,24 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { depositReturn, type TenancyLedgerInput } from "./rent";
 
-function inputWith(
-  charges: { kind: string; amount: number; charged_on?: string }[],
-): TenancyLedgerInput[] {
-  return [
-    {
-      id: "t1",
-      unitLabel: "Unit",
-      payments: [],
-      tenancy: {} as TenancyLedgerInput["tenancy"],
-      charges: charges.map((c, i) => ({
-        id: `c${i}`,
-        kind: c.kind,
-        amount: c.amount,
-        charged_on: c.charged_on ?? "2026-09-01",
-        note: null,
-      })) as TenancyLedgerInput["charges"],
-    },
-  ];
+type TestCharge = { kind: string; amount: number; charged_on?: string; note?: string };
+
+function tenancyWith(id: string, charges: TestCharge[]): TenancyLedgerInput {
+  return {
+    id,
+    unitLabel: "Unit",
+    payments: [],
+    tenancy: {} as TenancyLedgerInput["tenancy"],
+    charges: charges.map((c, i) => ({
+      id: `${id}-c${i}`,
+      kind: c.kind,
+      amount: c.amount,
+      charged_on: c.charged_on ?? "2026-09-01",
+      note: c.note ?? null,
+    })) as TenancyLedgerInput["charges"],
+  };
+}
+
+function inputWith(charges: TestCharge[]): TenancyLedgerInput[] {
+  return [tenancyWith("t1", charges)];
 }
 
 const today = "2026-11-15";
@@ -82,5 +84,51 @@ describe("depositReturn", () => {
       depositReturn(inputWith([{ kind: "security_deposit", amount: -300 }]), 0, today)
         .hasDepositCharge,
     ).toBe(false);
+  });
+
+  it("does not net an earlier stay's settlement against a later stay's deposit", () => {
+    // Old room: no deposit on record, balance settled at move-out.
+    // New room: fresh deposit, paid, account square.
+    const inputs = [
+      tenancyWith("old", [{ kind: "settlement", amount: 1500, charged_on: "2026-07-22" }]),
+      tenancyWith("new", [{ kind: "security_deposit", amount: 1750, charged_on: "2026-08-01" }]),
+    ];
+    expect(depositReturn(inputs, 0, today)).toEqual({
+      deposit: 1750,
+      balance: 0,
+      toReturn: 1750,
+      hasDepositCharge: true,
+    });
+  });
+
+  it("still applies each stay's settlement to that stay's own deposit", () => {
+    const inputs = [
+      tenancyWith("old", [
+        { kind: "security_deposit", amount: 1500 },
+        { kind: "settlement", amount: 400 },
+      ]),
+      tenancyWith("new", [{ kind: "security_deposit", amount: 1750 }]),
+    ];
+    expect(depositReturn(inputs, 0, today).toReturn).toBe(2850);
+  });
+
+  it("keeps a settlement as owed when no deposit was charged anywhere", () => {
+    const res = depositReturn(inputWith([{ kind: "settlement", amount: 600 }]), 0, today);
+    expect(res).toEqual({ deposit: 0, balance: 600, toReturn: -600, hasDepositCharge: false });
+  });
+
+  it("does not count a room transfer's carried balance twice", () => {
+    // $500 owed on the old room moved to the new one: settlement out,
+    // adjustment in. The net balance already holds the $500.
+    const inputs = [
+      tenancyWith("old", [
+        { kind: "security_deposit", amount: 1500 },
+        { kind: "settlement", amount: 500, note: "Balance carried to Unit B" },
+      ]),
+      tenancyWith("new", [
+        { kind: "adjustment", amount: -500, note: "Balance carried from Unit A" },
+      ]),
+    ];
+    expect(depositReturn(inputs, 500, today).toReturn).toBe(1000);
   });
 });

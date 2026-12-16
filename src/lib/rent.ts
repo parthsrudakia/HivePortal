@@ -722,6 +722,14 @@ export function buildTenantLedgerEntries(
  * was applied toward it, so it is added back here rather than read as
  * forgiven debt. Negative result = they owe beyond the deposit.
  *
+ * A settlement only speaks for the deposit of its own stay. When the tenant
+ * has several tenancies, one settled on a stay with no deposit charge is left
+ * as written off while another stay holds the deposit: that deposit was
+ * never applied to it. (With no deposit charged anywhere the settlement is
+ * still added back, and `hasDepositCharge` flags the ledger for a check.)
+ * A room transfer's carry settlement is bookkeeping, already in the balance
+ * through its matching adjustment, and is never added back.
+ *
  * `hasDepositCharge` is false when no deposit was ever charged: the figure
  * then rests on the balance alone and the ledger needs a manual check.
  */
@@ -736,18 +744,45 @@ export function depositReturn(
   hasDepositCharge: boolean;
 } {
   let deposit = 0;
-  let settled = 0;
   let hasDepositCharge = false;
+  // Settlements, split by whether their own tenancy charged a deposit.
+  let settledWithDeposit = 0;
+  let settledWithoutDeposit = 0;
+
+  const isCarry = (c: { kind: string; note?: string | null }) =>
+    (c.kind === "settlement" || c.kind === "adjustment") &&
+    c.note != null &&
+    CARRY_NOTE.test(c.note);
+  // Same rule as the unified ledger: the transfer pair is ignored only while
+  // it still nets to zero; a surviving half is a real write-off.
+  const carryTotal = inputs
+    .flatMap((i) => i.charges)
+    .filter((c) => c.charged_on <= today && isCarry(c))
+    .reduce((s, c) => s + Number(c.amount), 0);
+  const skipCarry = Math.abs(cents(carryTotal)) < 0.005;
+
   for (const input of inputs) {
+    let ownDeposit = false;
+    let ownSettled = 0;
     for (const c of input.charges) {
       if (c.charged_on > today) continue;
       if (c.kind === "security_deposit") {
         deposit += Number(c.amount);
-        if (Number(c.amount) > 0) hasDepositCharge = true;
+        if (Number(c.amount) > 0) ownDeposit = true;
+      } else if (c.kind === "settlement") {
+        if (skipCarry && isCarry(c)) continue;
+        ownSettled += Number(c.amount);
       }
-      else if (c.kind === "settlement") settled += Number(c.amount);
+    }
+    if (ownDeposit) {
+      hasDepositCharge = true;
+      settledWithDeposit += ownSettled;
+    } else {
+      settledWithoutDeposit += ownSettled;
     }
   }
+  const settled =
+    settledWithDeposit + (hasDepositCharge ? 0 : settledWithoutDeposit);
   const balance = Math.round((netBalance + settled) * 100) / 100;
   deposit = Math.round(deposit * 100) / 100;
   return {
