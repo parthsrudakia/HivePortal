@@ -75,26 +75,17 @@ export function PaymentForm({
             className={fieldInput}
           />
         </label>
-        <label className="flex flex-col gap-1.5">
-          <span className={fieldLabel}>Type</span>
-          <select
-            name="payment_type"
-            defaultValue="rent"
-            className={`${fieldInput} select-field`}
-          >
-            <option value="rent">Rent</option>
-            <option value="security_deposit">Security deposit</option>
-            <option value="late_fee">Late fee</option>
-            <option value="utility">Utility</option>
-            <option value="refund">Refund</option>
-            <option value="other">Other</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-1.5">
+        <label className="flex flex-col gap-1.5 sm:col-span-2">
           <span className={fieldLabel}>Notes</span>
           <input type="text" name="notes" className={fieldInput} />
         </label>
       </div>
+      {/* A payment has no type: it just lowers the balance. The one thing
+          that is not a payment is money going back to the tenant. */}
+      <label className="mt-3 flex items-center gap-2 text-sm text-muted">
+        <input type="checkbox" name="refund" className="h-4 w-4 accent-accent" />
+        This is a refund (money returned to the tenant)
+      </label>
       {state?.error && (
         <p className="mt-3 text-sm text-red-700">{state.error}</p>
       )}

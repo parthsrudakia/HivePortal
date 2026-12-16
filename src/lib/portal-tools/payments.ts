@@ -15,13 +15,8 @@ export async function recordPayment(args: {
   tenancy_id: string;
   amount: number;
   paid_on: string;
-  payment_type?:
-    | "rent"
-    | "security_deposit"
-    | "late_fee"
-    | "utility"
-    | "other"
-    | "refund";
+  /** Money returned to the tenant instead of received from them. */
+  refund?: boolean;
   method?: string;
   notes?: string;
 }) {
@@ -30,12 +25,9 @@ export async function recordPayment(args: {
     throw new Error("paid_on must be YYYY-MM-DD.");
   if (args.paid_on > todayISO())
     throw new Error("paid_on cannot be in the future.");
-  if (
-    (args.payment_type ?? "rent") === "rent" &&
-    args.paid_on < LEDGER_PAYMENT_CUTOFF
-  ) {
+  if (!args.refund && args.paid_on < LEDGER_PAYMENT_CUTOFF) {
     throw new Error(
-      `Rent payments must be dated ${LEDGER_PAYMENT_CUTOFF} or later.`,
+      `Payments must be dated ${LEDGER_PAYMENT_CUTOFF} or later.`,
     );
   }
   const supabase = admin();
@@ -43,7 +35,9 @@ export async function recordPayment(args: {
     tenancy_id: args.tenancy_id,
     amount: args.amount,
     paid_on: args.paid_on,
-    payment_type: args.payment_type ?? "rent",
+    // A payment has no type; the column only tells money received ("rent",
+    // stored for every payment) from a refund.
+    payment_type: args.refund ? "refund" : "rent",
     method: args.method ?? null,
     notes: args.notes ?? null,
   });
@@ -251,21 +245,18 @@ export const paymentsTools = [
   betaZodTool({
     name: "record_payment",
     description:
-      "Add a payment row against a tenancy. Use list_active_tenants to find the tenancy_id.",
+      "Record money received from a tenant against a tenancy. A payment has no " +
+      "type (rent, deposit, late fee: it just lowers the tenant's balance). Set " +
+      "refund only when money was returned to the tenant. Use list_active_tenants " +
+      "to find the tenancy_id.",
     inputSchema: z.object({
       tenancy_id: z.string(),
       amount: z.number().positive(),
       paid_on: z.string().describe('"YYYY-MM-DD"'),
-      payment_type: z
-        .enum([
-          "rent",
-          "security_deposit",
-          "late_fee",
-          "utility",
-          "other",
-          "refund",
-        ])
-        .optional(),
+      refund: z
+        .boolean()
+        .optional()
+        .describe("true only for money returned to the tenant"),
       method: z.string().optional(),
       notes: z.string().optional(),
     }),

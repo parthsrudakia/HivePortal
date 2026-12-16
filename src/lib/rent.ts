@@ -488,8 +488,7 @@ export function buildLedgerEntries(
       id: c.id,
       date: c.charged_on,
       // The deposit CHARGE line says "Charge" explicitly so it can't be
-      // misread as a received deposit; the payment row ("Payment · Security
-      // deposit") keeps the plain KIND_LABEL.
+      // misread as a received deposit.
       description:
         (c.kind === "security_deposit"
           ? "Security Deposit Charge"
@@ -536,14 +535,12 @@ export function buildLedgerEntries(
       });
       continue;
     }
-    const label =
-      p.payment_type === "rent"
-        ? "Payment"
-        : `Payment · ${KIND_LABEL[p.payment_type] ?? p.payment_type}`;
+    // On the tenant's ledger a payment is a payment: money received against
+    // the one running balance, whatever it was recorded as (Vineet, Dec 2026).
     rows.push({
       id: p.id,
       date: p.paid_on,
-      description: label + (p.notes ? ` · ${p.notes}` : ""),
+      description: "Payment" + (p.notes ? ` · ${p.notes}` : ""),
       charge: 0,
       payment: num(p.amount),
       deletable: "payment",

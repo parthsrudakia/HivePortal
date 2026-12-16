@@ -314,7 +314,7 @@ describe("tenant-wide ledger (one ledger per tenant across rooms)", () => {
   it("carries one running balance straight through a room change", () => {
     const entries = buildTenantLedgerEntries([newRoom, oldRoom], "2026-09-06");
     expect(entries.map((e) => e.description)).toEqual([
-      "Payment · Security deposit",
+      "Payment",
       "Rent · Jul 2026",
       "Security Deposit Charge",
       "Payment",

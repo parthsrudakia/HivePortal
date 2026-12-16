@@ -51,16 +51,6 @@ async function requireLedgerAdmin(): Promise<string | null> {
 }
 
 type PaymentType = Database["public"]["Enums"]["payment_type"];
-// Typed as string[] (not PaymentType[]) so values validate even before the
-// generated enum types are regenerated against the ledger migration.
-const VALID_PAYMENT_TYPES: string[] = [
-  "rent",
-  "security_deposit",
-  "late_fee",
-  "utility",
-  "other",
-  "refund",
-];
 
 // Ad-hoc charges that post to the ledger alongside the auto monthly rent: the
 // security deposit, a $50 late fee, or misc. Keep in sync with the
@@ -1278,16 +1268,14 @@ export async function recordPayment(
   await assertSection("tenants", "reconciliation");
   const paid_on = String(formData.get("paid_on") ?? "").trim();
   const amount_str = String(formData.get("amount") ?? "").trim();
-  const payment_type = String(
-    formData.get("payment_type") ?? "rent",
-  ) as PaymentType;
+  // A payment is a payment: it has no type, it just lowers the balance. The
+  // column only tells money received ("rent", the stored value for every
+  // payment) from money returned to the tenant ("refund").
+  const payment_type: PaymentType = formData.get("refund") ? "refund" : "rent";
   const notes = String(formData.get("notes") ?? "").trim() || null;
 
   if (!paid_on) return { error: "Payment date is required." };
   if (!amount_str) return { error: "Amount is required." };
-  if (!VALID_PAYMENT_TYPES.includes(payment_type))
-    return { error: "Invalid payment type." };
-
   const amount = Number(amount_str);
   if (!Number.isFinite(amount) || amount <= 0)
     return { error: "Amount must be a positive number." };
@@ -1295,12 +1283,12 @@ export async function recordPayment(
     return { error: "Payment date must be YYYY-MM-DD." };
   if (paid_on > todayISO())
     return { error: "Payment date can't be in the future." };
-  // A rent payment dated before the ledger cutoff would be silently excluded
+  // A payment dated before the ledger cutoff would be silently excluded
   // from the balance (pre-ledger months are treated as settled) — catch the
   // typo here instead of recording invisible money.
   if (payment_type === "rent" && paid_on < LEDGER_PAYMENT_CUTOFF)
     return {
-      error: `Rent payments must be dated ${LEDGER_PAYMENT_CUTOFF} or later — earlier months predate the ledger and wouldn't count toward the balance.`,
+      error: `Payments must be dated ${LEDGER_PAYMENT_CUTOFF} or later — earlier months predate the ledger and wouldn't count toward the balance.`,
     };
 
   const supabase = await createClient();

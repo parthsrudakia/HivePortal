@@ -208,9 +208,9 @@ Tenants pay from the 27th, so "this month" everywhere (KPIs, Due/Paid, reminders
 Every tenant has **one running ledger** across all their tenancies, past and present. It is the single source of truth for what they owe.
 
 - **Charges**: monthly rent (one line per month, dated the 1st; the move-in month uses the "first month rent" amount, nothing before the actual start date), plus security deposit, late fee, utility overcharge, settlement, adjustment and "other". Settlements and adjustments act as credits (a negative adjustment as a charge) without recording money received.
-- **Payments**: Rent, Security deposit, Late fee, Utility, Refund (subtracts), Other.
+- **Payments**: a payment is a payment. It has no type (rent, deposit, late fee): it simply lowers the balance. The only other money line is a **Refund**, money returned to the tenant, which raises it.
 - The **net balance carries forward**: underpay in June and the arrears follow into July; overpay and the credit offsets future rent. There is no separate "add credit" — an overpayment simply shows as "Credit $X".
-- Rent accrues from **June 2026**. Rent-typed payments dated before **May 27, 2026** are refused and ignored (earlier months are treated as settled); other payment types may carry earlier dates.
+- Rent accrues from **June 2026**. Payments dated before **May 27, 2026** are refused (earlier months are treated as settled).
 - Rent-rate changes are tracked per month, so an old month is always judged by the rate in effect then.
 - Every figure is kept and shown **to the cent**.
 

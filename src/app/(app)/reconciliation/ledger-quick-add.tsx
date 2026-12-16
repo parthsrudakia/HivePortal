@@ -149,20 +149,6 @@ export function LedgerQuickAdd({
                 </label>
               </div>
               <label className="flex flex-col gap-1">
-                <span className={labelCls}>Type</span>
-                <select
-                  name="payment_type"
-                  defaultValue="rent"
-                  className={`${inputCls} select-field`}
-                >
-                  <option value="rent">Rent</option>
-                  <option value="utility">Utility</option>
-                  <option value="late_fee">Late fee</option>
-                  <option value="security_deposit">Security deposit</option>
-                  <option value="other">Other</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-1">
                 <span className={labelCls}>Notes</span>
                 <input
                   type="text"
