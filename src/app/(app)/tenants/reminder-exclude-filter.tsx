@@ -67,7 +67,23 @@ export function ReminderExcludeFilter({
   // Who will actually be reminded: everyone owing, minus the exclusions.
   const remaining = tenants.filter((t) => !excluded.has(t.id));
   const copyRemaining = async () => {
-    const text = remaining.map((t) => `${t.name}\t${fmt(t.balance)}`).join("\n");
+    // Padded with spaces into two straight columns: names left-aligned,
+    // amounts right-aligned to the cent.
+    const amounts = remaining.map(
+      (t) =>
+        `$${t.balance.toLocaleString("en-US", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`,
+    );
+    const nameWidth = Math.max(0, ...remaining.map((t) => t.name.length));
+    const amountWidth = Math.max(0, ...amounts.map((a) => a.length));
+    const text = remaining
+      .map(
+        (t, i) =>
+          `${t.name.padEnd(nameWidth)}  ${amounts[i].padStart(amountWidth)}`,
+      )
+      .join("\n");
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
