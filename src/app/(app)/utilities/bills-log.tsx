@@ -739,8 +739,15 @@ function ChargeResults({
                   )}
                   {(r.notified ?? 0) > 0 && (
                     <li className="text-xs text-muted">
-                      {r.notified} tenant{r.notified === 1 ? "" : "s"} emailed —
-                      asked to include the charge with next month&apos;s rent.
+                      {r.notified} tenant{r.notified === 1 ? "" : "s"} notified
+                      by email and text — asked to include the charge with next
+                      month&apos;s rent.
+                    </li>
+                  )}
+                  {(r.unreached ?? []).length > 0 && (
+                    <li className="text-xs text-red-700">
+                      Not notified (no email or text got through):{" "}
+                      {(r.unreached ?? []).join(", ")}. Let them know yourself.
                     </li>
                   )}
                 </ul>

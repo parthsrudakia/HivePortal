@@ -748,6 +748,12 @@ Please include it with your ${n.nextMonthLabel} rent payment.${
 ${signoff}`;
 }
 
+/** The same notice as a text: no statement link, no sign-off name. */
+export function utilityChargeSmsText(n: UtilityChargeNotice): string {
+  const amount = `$${n.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  return `Hi, your unit's utility usage went over the monthly allowance and your share of the bill is ${amount} (${n.period}). It has been added to your account. Please include it with your ${n.nextMonthLabel} rent payment. Thanks`;
+}
+
 export async function sendUtilityChargeNotice(
   to: string,
   n: UtilityChargeNotice,

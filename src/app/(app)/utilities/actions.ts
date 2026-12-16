@@ -20,7 +20,9 @@ import { LEDGER_ADMIN_ERROR } from "@/lib/access";
 import {
   sendUtilityChargeNotice,
   sendUtilityChargeNoticeGmail,
+  utilityChargeSmsText,
 } from "@/lib/email";
+import { sendSms } from "@/lib/sms";
 import {
   billMonth,
   isOverThreshold,
@@ -768,8 +770,10 @@ export type OverageChargeResult = {
   movedOut: { name: string; amount: number }[];
   /** Overage dollars falling on days no eligible tenant was living there. */
   uncovered: number;
-  /** Charged occupants emailed a "pay it with next month's rent" notice. */
+  /** Charged occupants who got the "pay it with next month's rent" notice by email, text or both. */
   notified?: number;
+  /** Charged occupants neither the email nor the text reached. */
+  unreached?: string[];
 };
 
 type SessionClient = Awaited<ReturnType<typeof createClient>>;
@@ -1081,31 +1085,39 @@ async function chargeOverageCore(
   result.movedOut = movedOut.map(({ name, amount }) => ({ name, amount }));
   result.uncovered = Math.round(unassigned * 100) / 100;
 
-  // Tell each charged current occupant right away, asking them to add the
-  // share to next month's rent. Best-effort: a notification failure never
-  // blocks (or rolls back) the charge itself. Moved-out tenants aren't
-  // emailed — their share surfaces as an operator alert instead.
+  // Tell each charged current occupant right away, by email and text, asking
+  // them to add the share to next month's rent. Best-effort: a notification
+  // failure never blocks (or rolls back) the charge itself. Moved-out tenants
+  // aren't contacted — their share surfaces as an operator alert instead.
   try {
-    result.notified = await notifyOverageCharged(sb, b, result, charged);
+    const out = await notifyOverageCharged(sb, b, result, charged);
+    result.notified = out.notified;
+    result.unreached = out.unreached;
   } catch (e) {
     console.error("[utilities] overage notices failed:", e);
+    result.unreached = charged.map((c) => c.name);
   }
 
   return result;
 }
 
-/** Email every charged occupant their share; returns how many were sent. */
+/**
+ * Email and text every charged occupant their share. Each send is tried up to
+ * three times on a transient failure (the email senders and sendSms retry
+ * inside). Returns how many were reached and who got neither.
+ */
 async function notifyOverageCharged(
   sb: SessionClient,
   bill: BillRow,
   result: OverageChargeResult,
   charged: { tenancyId: string; name: string; amount: number }[],
-): Promise<number> {
-  if (charged.length === 0) return 0;
+): Promise<{ notified: number; unreached: string[] }> {
+  if (charged.length === 0) return { notified: 0, unreached: [] };
 
+  type Contact = { email: string | null; phone: string | null };
   type NoticeRow = {
     id: string;
-    tenants: { email: string | null } | { email: string | null }[] | null;
+    tenants: Contact | Contact[] | null;
     rooms:
       | { properties: { is_new_york: boolean } | { is_new_york: boolean }[] | null }
       | { properties: { is_new_york: boolean } | { is_new_york: boolean }[] | null }[]
@@ -1113,7 +1125,7 @@ async function notifyOverageCharged(
   };
   const { data: tenancyRows } = await sb
     .from("tenancies")
-    .select("id, tenants(email), rooms(properties(is_new_york))")
+    .select("id, tenants(email, phone), rooms(properties(is_new_york))")
     .in(
       "id",
       charged.map((c) => c.tenancyId),
@@ -1140,11 +1152,13 @@ async function notifyOverageCharged(
     timeZone: "UTC",
   });
 
-  let sent = 0;
+  let notified = 0;
+  const unreached: string[] = [];
   for (const c of charged) {
     const row = rowById.get(c.tenancyId);
-    const email = one(row?.tenants ?? null)?.email?.trim();
-    if (!email) continue;
+    const tenant = one(row?.tenants ?? null);
+    const email = tenant?.email?.trim();
+    const phone = tenant?.phone?.trim();
     const isNewYork =
       one(one(row?.rooms ?? null)?.properties ?? null)?.is_new_york ?? false;
     const notice = {
@@ -1154,12 +1168,25 @@ async function notifyOverageCharged(
       nextMonthLabel,
       statementUrl,
     };
-    const res = isNewYork
-      ? await sendUtilityChargeNoticeGmail(email, notice)
-      : await sendUtilityChargeNotice(email, notice);
-    if (res.ok) sent++;
+    let reached = false;
+    if (email) {
+      const res = isNewYork
+        ? await sendUtilityChargeNoticeGmail(email, notice)
+        : await sendUtilityChargeNotice(email, notice);
+      if (res.ok) reached = true;
+    }
+    if (phone) {
+      const res = await sendSms(phone, utilityChargeSmsText(notice), {
+        type: "utility_charge",
+        context: `${result.unit} · ${result.period}`,
+        retry: true,
+      });
+      if (res.ok) reached = true;
+    }
+    if (reached) notified++;
+    else unreached.push(c.name);
   }
-  return sent;
+  return { notified, unreached };
 }
 
 const deniedResult = (billId: string, error: string): OverageChargeResult => ({

@@ -8,6 +8,7 @@ export type SmsType =
   | "cleaner_update"
   | "agreement_nudge"
   | "move_out_notice"
+  | "utility_charge"
   | "manual";
 
 export const SMS_TYPE_LABELS: Record<SmsType, string> = {
@@ -18,6 +19,7 @@ export const SMS_TYPE_LABELS: Record<SmsType, string> = {
   cleaner_update: "Cleaner schedule update",
   agreement_nudge: "Agreement signing nudge",
   move_out_notice: "Move-out notice (day before)",
+  utility_charge: "Utility charge notice",
   manual: "Manual / other",
 };
 

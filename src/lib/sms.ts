@@ -20,6 +20,7 @@
  */
 
 import { logSms, type SmsType } from "./sms-log";
+import { RetryableFailure, withSendRetry } from "./send-retry";
 
 const ZOOM_TOKEN_URL = "https://zoom.us/oauth/token";
 const ZOOM_SMS_URL = "https://api.zoom.us/v2/phone/sms/messages";
@@ -30,7 +31,17 @@ export type SmsResult =
   | { ok: false; skipped?: boolean; error: string };
 
 /** Optional metadata so the send is recorded in sms_log under the right type. */
-export type SmsMeta = { type?: SmsType; context?: string | null };
+export type SmsMeta = {
+  type?: SmsType;
+  context?: string | null;
+  /**
+   * Try up to twice more when Zoom is unreachable, rate-limits us (429) or
+   * answers 5xx. Zoom has no idempotency key, so in the rare case a failed
+   * attempt did go through the tenant gets the text twice; only turn this on
+   * for a text where that is better than no text.
+   */
+  retry?: boolean;
+};
 
 function config() {
   const accountId = process.env.ZOOM_ACCOUNT_ID;
@@ -162,7 +173,8 @@ export async function sendSms(
   // Zoom wants both numbers in E.164; normalize the configured sender too.
   const fromNumber = toE164(cfg.from) ?? cfg.from;
 
-  try {
+  // One attempt: null when Zoom took the text, otherwise the error to report.
+  const attempt = async (): Promise<string | null> => {
     const token = await accessToken();
     const res = await fetch(ZOOM_SMS_URL, {
       method: "POST",
@@ -176,19 +188,33 @@ export async function sendSms(
         message: body,
       }),
     });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      const error = `Zoom SMS failed (${res.status}): ${detail.slice(0, 200)}`;
-      await log("failed", error);
-      return { ok: false, error };
-    }
+    if (res.ok) return null;
+    const detail = await res.text().catch(() => "");
+    const error = `Zoom SMS failed (${res.status}): ${detail.slice(0, 200)}`;
+    if (res.status === 429 || res.status >= 500) throw new RetryableFailure(error);
+    return error;
+  };
+
+  const sent = await withSendRetry(attempt, {
+    attempts: meta?.retry ? 3 : 1,
+    // fetch throws TypeError when the request never got an answer.
+    isRetryable: (e) => e instanceof RetryableFailure || e instanceof TypeError,
+  });
+  if (sent.ok && sent.value === null) {
     await log("sent");
     return { ok: true };
-  } catch (e) {
-    const error = e instanceof Error ? e.message : "Unknown SMS error";
-    await log("failed", error);
-    return { ok: false, error };
   }
+  const reason = sent.ok
+    ? (sent.value as string)
+    : sent.error instanceof RetryableFailure
+      ? String(sent.error.result)
+      : sent.error instanceof Error
+        ? sent.error.message
+        : "Unknown SMS error";
+  const error =
+    sent.attempts > 1 ? `${reason} (after ${sent.attempts} attempts)` : reason;
+  await log("failed", error);
+  return { ok: false, error };
 }
 
 // ---------------------------------------------------------------------------
