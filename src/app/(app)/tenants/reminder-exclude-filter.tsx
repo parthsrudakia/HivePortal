@@ -104,7 +104,7 @@ export function ReminderExcludeFilter({
               className="mt-0.5 accent-accent"
             />
             <span>
-              Exclude tenants who only owe this month&apos;s utility charge
+              Exclude tenants who only owe a utility charge posted this month
               <span className="text-muted"> ({utilityIds.length})</span>
             </span>
           </label>
