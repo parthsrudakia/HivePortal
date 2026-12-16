@@ -393,3 +393,26 @@ export function tenantLedger(
 ): Ledger {
   return (tenantId && tl.ledgers.get(tenantId)) || fallback();
 }
+
+/**
+ * One row per tenant from a list of ended tenancies: the stay they left
+ * last. A tenant's balance is tenant-wide, so listing every ended stay of
+ * someone who changed rooms would show the same debt once per room. Rows
+ * without a tenant id are kept as they are.
+ */
+export function latestStayPerTenant<
+  T extends { start_date: string; move_out_date: string | null },
+>(rows: T[], tenantIdOf: (row: T) => string | null | undefined): T[] {
+  const stamp = (r: T) => `${r.move_out_date ?? ""}|${r.start_date}`;
+  const latest = new Map<string, T>();
+  for (const r of rows) {
+    const id = tenantIdOf(r);
+    if (!id) continue;
+    const seen = latest.get(id);
+    if (!seen || stamp(r) > stamp(seen)) latest.set(id, r);
+  }
+  return rows.filter((r) => {
+    const id = tenantIdOf(r);
+    return !id || latest.get(id) === r;
+  });
+}

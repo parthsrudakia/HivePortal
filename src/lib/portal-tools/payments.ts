@@ -2,7 +2,12 @@ import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { todayISO } from "@/lib/date";
 import { computeLedger, LEDGER_PAYMENT_CUTOFF } from "@/lib/rent";
-import { fetchLedgerSidecars, fetchTenantLedgers, tenantLedger } from "@/lib/rent-data";
+import {
+  fetchLedgerSidecars,
+  fetchTenantLedgers,
+  latestStayPerTenant,
+  tenantLedger,
+} from "@/lib/rent-data";
 import { getToolContext } from "./context";
 import { admin, one } from "./helpers";
 
@@ -100,7 +105,8 @@ export async function listMovedOutBalances() {
     fetchTenantLedgers(supabase),
   ]);
   const today = todayISO();
-  return (data ?? [])
+  // One row per tenant (the balance is tenant-wide), under their last stay.
+  return latestStayPerTenant(data ?? [], (t) => t.tenant_id)
     // One ledger per tenant: someone who moved to another room isn't "moved
     // out" — their balance shows on the active tenancy instead.
     .filter((t) => !tl.activeTenants.has(t.tenant_id))

@@ -3,6 +3,7 @@ import {
   LedgerDataError,
   allLedgerRows,
   fetchLedgerSidecars,
+  latestStayPerTenant,
   ledgerRows,
 } from "@/lib/rent-data";
 
@@ -132,5 +133,40 @@ describe("fetchLedgerSidecars", () => {
     };
     const { charges: byTenancy } = await fetchLedgerSidecars(supabase as never);
     expect(byTenancy.get("t1")).toHaveLength(2);
+  });
+});
+
+describe("latestStayPerTenant", () => {
+  const stay = (id: string, tenant: string | null, start: string, out: string | null) => ({
+    id,
+    tenant,
+    start_date: start,
+    move_out_date: out,
+  });
+
+  it("keeps only the stay each tenant left last", () => {
+    const rows = [
+      stay("new", "erica", "2026-07-02", "2026-12-05"),
+      stay("old", "erica", "2025-11-01", "2026-07-05"),
+      stay("solo", "ken", "2026-01-01", "2026-10-31"),
+    ];
+    expect(latestStayPerTenant(rows, (r) => r.tenant).map((r) => r.id)).toEqual([
+      "new",
+      "solo",
+    ]);
+  });
+
+  it("breaks a same-day move-out tie on the later start and keeps rows with no tenant", () => {
+    const rows = [
+      stay("a", "t", "2026-01-01", "2026-09-30"),
+      stay("b", "t", "2026-05-01", "2026-09-30"),
+      stay("orphan1", null, "2026-01-01", null),
+      stay("orphan2", null, "2026-01-01", null),
+    ];
+    expect(latestStayPerTenant(rows, (r) => r.tenant).map((r) => r.id)).toEqual([
+      "b",
+      "orphan1",
+      "orphan2",
+    ]);
   });
 });

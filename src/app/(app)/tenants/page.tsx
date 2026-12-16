@@ -8,7 +8,11 @@ import { KpiRowSkeleton, TableSkeleton } from "@/components/section-skeletons";
 import { BalanceFilter } from "./balance-filter";
 import { RentReminderButton } from "./rent-reminder-button";
 import { computeLedger, depositReturn } from "@/lib/rent";
-import { LedgerDataError, tenantLedger } from "@/lib/rent-data";
+import {
+  LedgerDataError,
+  latestStayPerTenant,
+  tenantLedger,
+} from "@/lib/rent-data";
 import { addDaysISO, todayISO } from "@/lib/date";
 import { isMaster } from "@/lib/access";
 import { OverageAlertsPopup, type OverageAlert } from "./overage-alerts";
@@ -272,8 +276,12 @@ async function SideListsSection() {
   };
   // One ledger per tenant: a departed tenant's balance is their tenant-wide
   // position. Tenants who moved to another room aren't "moved out" — their
-  // balance shows on the active row instead.
-  const formerRows: FormerTenantRow[] = ((endedData ?? []) as EndedRow[])
+  // balance shows on the active row instead. Someone with several ended stays
+  // is listed once, under the stay they left last.
+  const formerRows: FormerTenantRow[] = latestStayPerTenant(
+    (endedData ?? []) as EndedRow[],
+    (t) => one(t.tenants)?.id,
+  )
     .map((t) => {
       const tenant = one(t.tenants);
       const { netBalance } = tenantLedger(tl, tenant?.id, () =>
