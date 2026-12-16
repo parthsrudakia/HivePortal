@@ -35,7 +35,7 @@ export type CoverageBill = Pick<
 
 export type UtilityCoverage = {
   status: "covered" | "pending";
-  /** Short reason, e.g. "bills logged through Nov 12, 2026". */
+  /** Short reason, e.g. "bills logged through 11/12/26"; empty when the bills simply cover the stay. */
   detail: string;
 };
 
@@ -97,7 +97,7 @@ export function utilityCoverage(
       detail: `bill for ${formatDate(open.start)} to ${formatDate(addDaysISO(open.end, -1))} is over the limit and not yet charged or dismissed`,
     };
   }
-  return { status: "covered", detail: "bills are in through the move-out date" };
+  return { status: "covered", detail: "" };
 }
 
 /** Group bills by unit once, for a list of rows. */

@@ -19,7 +19,9 @@ export function UtilityCoverageNote({ coverage }: { coverage: UtilityCoverage })
           ? "Full Utility Period Covered"
           : "Full Utility Period Coverage Pending"}
       </span>
-      <span className="text-muted">{coverage.detail}</span>
+      {coverage.detail && (
+        <span className="text-muted">{coverage.detail}</span>
+      )}
     </span>
   );
 }
