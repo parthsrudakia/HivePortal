@@ -80,9 +80,6 @@ export type ApplicationRoom = {
   waiting_for_tenant: boolean;
 };
 
-// How long a signed agreement still holds a room the portal hasn't been told
-// about yet (no tenancy assigned): long enough for the team to book the move-in.
-const SIGNED_HOLD_DAYS = 120;
 // Room ids per query: keeps the PostgREST URL short however many rooms there are.
 const ID_CHUNK = 50;
 // PostgREST's default row cap per request.
@@ -142,79 +139,40 @@ function ineligibleReason(c: Candidate, today: string, taken = false): string | 
   return null;
 }
 
-type AgreementHoldRow = {
-  room_id: string;
-  status: string;
-  expires_at: string;
-  signed_at: string | null;
-  input: { leaseStartDate?: string; leaseEndDate?: string } | null;
-  assigned_tenancy_id: string | null;
-};
-
 /**
- * Rooms already spoken for, so a second applicant can't get an agreement for
- * the same room: an open application link or room pick (another
- * application's), an agreement still waiting for its signature, or a signed
- * one for a tenancy that hasn't been booked into the portal yet: the next
- * tenant of a room that frees up later, or, for a room free now, a lease that
- * starts today or later or hasn't ended. The current tenant's own older
- * agreement doesn't count. Only pass rooms that are otherwise eligible.
+ * Rooms another application's agreement is going out for right now: an open
+ * room pick from hiveny.com (one per room at a time, partial unique index,
+ * held for at most ROOM_PICK_HOLD_MS while the agreement is sent).
+ *
+ * Nothing else takes a room off the list. Vinny's rule (16 Dec 2026): while a
+ * room is in Inventory, any number of people can apply for it, so an
+ * agreement waiting for its signature, a signed one, or a link the team sent
+ * doesn't hide the room or stop the next applicant's agreement. The team
+ * takes the room out of Inventory once it's let. Only pass rooms that are
+ * otherwise eligible.
  */
 async function takenRoomIds(
   supabase: SupabaseClient,
   rooms: RoomRecord[],
   now: Date,
-  today: string,
   exceptInviteId?: string,
 ): Promise<Set<string>> {
   const taken = new Set<string>();
   if (rooms.length === 0) return taken;
   const nowIso = now.toISOString();
-  const holdFrom = new Date(now.getTime() - SIGNED_HOLD_DAYS * 86_400_000).toISOString();
-
-  const invites: { id: string; room_id: string }[] = [];
-  const agreements: AgreementHoldRow[] = [];
   for (const ids of chunks(rooms.map((r) => r.id))) {
-    const [{ data: i, error: iErr }, { data: a, error: aErr }] = await Promise.all([
-      supabase
-        .from("application_invites")
-        .select("id, room_id")
-        .in("room_id", ids)
-        .eq("status", "sent")
-        .gt("expires_at", nowIso)
-        .returns<{ id: string; room_id: string }[]>(),
-      supabase
-        .from("agreement_requests")
-        .select("room_id, status, expires_at, signed_at, input, assigned_tenancy_id")
-        .in("room_id", ids)
-        .in("status", ["pending", "signed"])
-        .returns<AgreementHoldRow[]>(),
-    ]);
-    if (iErr) throw new Error(`application_invites: ${iErr.message}`);
-    if (aErr) throw new Error(`agreement_requests: ${aErr.message}`);
-    invites.push(...(i ?? []));
-    agreements.push(...(a ?? []));
-  }
-
-  for (const i of invites) {
-    if (i.id !== exceptInviteId) taken.add(i.room_id);
-  }
-  const roomById = new Map(rooms.map((r) => [r.id, r]));
-  for (const a of agreements) {
-    const room = roomById.get(a.room_id);
-    if (!room) continue;
-    if (a.status === "pending") {
-      if (a.expires_at > nowIso) taken.add(a.room_id);
-      continue;
+    const { data, error } = await supabase
+      .from("application_invites")
+      .select("id, room_id")
+      .in("room_id", ids)
+      .eq("room_pick", true)
+      .eq("status", "sent")
+      .gt("expires_at", nowIso)
+      .returns<{ id: string; room_id: string }[]>();
+    if (error) throw new Error(`application_invites: ${error.message}`);
+    for (const i of data ?? []) {
+      if (i.id !== exceptInviteId) taken.add(i.room_id);
     }
-    // Signed: holds the room only while that tenancy isn't in the portal yet
-    // (once it is, the room's own dates say it).
-    if (a.assigned_tenancy_id || !a.signed_at || a.signed_at < holdFrom) continue;
-    const start = a.input?.leaseStartDate ?? "";
-    const end = a.input?.leaseEndDate ?? "";
-    const frees = room.available_from && room.available_from > today ? room.available_from : null;
-    const holds = frees ? start >= frees : start >= today || (end !== "" && end >= today);
-    if (holds) taken.add(a.room_id);
   }
   return taken;
 }
@@ -347,8 +305,9 @@ function toApplicationRoom(c: Candidate): ApplicationRoom {
 /**
  * Every room that can get an automatic agreement right now: in Inventory or
  * waiting for a tenant to be added, New Jersey, numbered, priced, with a
- * complete address, and not already spoken for. Sorted by building, unit and
- * room.
+ * complete address, and not mid-send for another application (takenRoomIds:
+ * while a room is in Inventory, anyone can apply for it). Sorted by building,
+ * unit and room.
  */
 export async function listApplicationRooms(
   supabase: SupabaseClient,
@@ -356,7 +315,7 @@ export async function listApplicationRooms(
   now: Date = new Date(),
 ): Promise<ApplicationRoom[]> {
   const eligible = (await loadCandidates(supabase)).filter((c) => ineligibleReason(c, today) === null);
-  const taken = await takenRoomIds(supabase, eligible.map((c) => c.room), now, today);
+  const taken = await takenRoomIds(supabase, eligible.map((c) => c.room), now);
   return eligible
     .filter((c) => !taken.has(c.room.id))
     .map(toApplicationRoom)
@@ -574,7 +533,7 @@ export async function completeRoomApplication(
   try {
     candidate = (await loadCandidates(supabase, roomId))[0];
     if (candidate && ineligibleReason(candidate, today) === null) {
-      taken = (await takenRoomIds(supabase, [candidate.room], now, today, existing?.id)).has(roomId);
+      taken = (await takenRoomIds(supabase, [candidate.room], now, existing?.id)).has(roomId);
     }
   } catch (err) {
     console.error("[application-rooms] room lookup failed:", err);
