@@ -8,8 +8,11 @@
  *
  * "Covered" needs both:
  *   1. the unit's bills run through the move-out date, with no missing days
- *      since the unit's first logged bill or the move-in, whichever is later
- *      (a billing period's end date is exclusive, as in the overage split);
+ *      since the unit's first logged bill or the move-in, whichever is later.
+ *      The period's end date counts as a covered day: statements are logged
+ *      both ways (10/01 to 10/13 followed by 10/14 to 11/12, or sharing the
+ *      meter-read day), and reading the end as exclusive called the first
+ *      kind a one-day gap;
  *   2. no bill over the threshold that overlaps the stay is still waiting to
  *      be charged or dismissed.
  * Electric and gas are not checked separately: any electric/gas bill covering
@@ -48,7 +51,8 @@ export function utilityCoverage(
     .map((b) => ({
       bill: b,
       start: (b.period_start as string).slice(0, 10),
-      end: (b.period_end as string).slice(0, 10), // exclusive
+      // First day NOT covered: the day after the period's end date.
+      end: addDaysISO((b.period_end as string).slice(0, 10), 1),
     }))
     .filter((b) => b.end > b.start)
     .sort((a, b) => a.start.localeCompare(b.start));
@@ -90,7 +94,7 @@ export function utilityCoverage(
   if (open) {
     return {
       status: "pending",
-      detail: `bill for ${formatDate(open.start)} to ${formatDate(open.end)} is over the limit and not yet charged or dismissed`,
+      detail: `bill for ${formatDate(open.start)} to ${formatDate(addDaysISO(open.end, -1))} is over the limit and not yet charged or dismissed`,
     };
   }
   return { status: "covered", detail: "bills are in through the move-out date" };

@@ -33,20 +33,28 @@ describe("utilityCoverage", () => {
   it("is pending until the bill holding the last days arrives", () => {
     const c = utilityCoverage(months.slice(0, 2), stay);
     expect(c.status).toBe("pending");
-    expect(c.detail).toBe("bills logged through 10/04/26");
+    expect(c.detail).toBe("bills logged through 10/05/26");
   });
 
-  it("treats the period end as exclusive: a bill ending on the move-out date misses that day", () => {
-    const upTo = [...months.slice(0, 2), bill("2026-10-05", "2026-10-31")];
-    expect(utilityCoverage(upTo, stay).status).toBe("pending");
-    const through = [...months.slice(0, 2), bill("2026-10-05", "2026-11-01")];
+  it("counts the period's end date as covered", () => {
+    const short = [...months.slice(0, 2), bill("2026-10-05", "2026-10-30")];
+    expect(utilityCoverage(short, stay).status).toBe("pending");
+    const through = [...months.slice(0, 2), bill("2026-10-05", "2026-10-31")];
     expect(utilityCoverage(through, stay).status).toBe("covered");
+  });
+
+  it("back-to-back statements (next one starts the day after) leave no gap", () => {
+    const c = utilityCoverage(
+      [bill("2026-10-01", "2026-10-13"), bill("2026-10-14", "2026-11-12")],
+      { startDate: "2026-09-01", moveOutDate: "2026-11-30", hasAc: true },
+    );
+    expect(c).toEqual({ status: "pending", detail: "bills logged through 11/12/26" });
   });
 
   it("is pending when a month in the middle is missing", () => {
     const c = utilityCoverage([months[0], months[2]], stay);
     expect(c.status).toBe("pending");
-    expect(c.detail).toBe("no bill for the days after 09/03/26");
+    expect(c.detail).toBe("no bill for the days after 09/04/26");
   });
 
   it("does not ask for bills from before the unit's first logged bill", () => {
