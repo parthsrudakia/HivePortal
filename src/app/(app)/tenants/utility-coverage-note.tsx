@@ -7,7 +7,7 @@ import type { UtilityCoverage } from "@/lib/utility-coverage";
 export function UtilityCoverageNote({ coverage }: { coverage: UtilityCoverage }) {
   const covered = coverage.status === "covered";
   return (
-    <p className="mt-1 text-xs">
+    <span className="mt-1 flex flex-col items-end gap-0.5 text-right text-xs">
       <span
         className={`rounded-full px-2 py-0.5 font-medium ${
           covered
@@ -19,7 +19,7 @@ export function UtilityCoverageNote({ coverage }: { coverage: UtilityCoverage })
           ? "Full Utility Period Covered"
           : "Full Utility Period Coverage Pending"}
       </span>
-      <span className="ml-2 text-muted">{coverage.detail}</span>
-    </p>
+      <span className="text-muted">{coverage.detail}</span>
+    </span>
   );
 }

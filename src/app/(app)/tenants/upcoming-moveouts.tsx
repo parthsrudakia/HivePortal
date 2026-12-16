@@ -171,12 +171,12 @@ export function UpcomingMoveOuts({
                   <RoomStatusLine status={r.roomStatus} />
                 </p>
               )}
-              {past && r.utilities && (
-                <UtilityCoverageNote coverage={r.utilities} />
-              )}
             </div>
             {past && r.refund ? (
-              <RefundCell refund={r.refund} tenantId={r.tenantId} />
+              <span className="flex shrink-0 flex-col items-end text-right">
+                <RefundCell refund={r.refund} tenantId={r.tenantId} />
+                {r.utilities && <UtilityCoverageNote coverage={r.utilities} />}
+              </span>
             ) : (
               <span className="shrink-0 tabular-nums text-muted">
                 {fmtMoney(r.monthlyRent)}/mo

@@ -80,10 +80,12 @@ export function FormerTenants({
                 {[r.unitLabel, r.roomLabel].filter(Boolean).join(" · ") || "—"}
                 {r.movedOut && ` · moved out ${formatDate(r.movedOut)}`}
               </p>
-              {r.utilities && <UtilityCoverageNote coverage={r.utilities} />}
             </div>
-            <span className="shrink-0 font-medium tabular-nums text-red-700">
-              {fmtMoney(r.balance)}
+            <span className="flex shrink-0 flex-col items-end text-right">
+              <span className="font-medium tabular-nums text-red-700">
+                {fmtMoney(r.balance)}
+              </span>
+              {r.utilities && <UtilityCoverageNote coverage={r.utilities} />}
             </span>
             {canDismiss && (
               <>
