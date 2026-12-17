@@ -255,7 +255,7 @@ export async function loadIgnoredPayerKeys(
 
 export type PayerTenancy = {
   tenancy_id: string;
-  status: "active" | "ended";
+  status: "active" | "ended" | "upcoming";
   start_date: string;
   /** Every payer key this tenancy answers to: tenantKey(pays_as, full_name)
    *  plus each remembered tenant_payer_aliases key. */
@@ -270,12 +270,14 @@ export async function loadPayerTenancies(
   const { data, error } = await supabase
     .from("tenancies")
     .select("id, tenant_id, status, start_date, tenants(id, full_name, pays_as)")
-    .in("status", ["active", "ended"])
+    // Upcoming tenants pay before they move in (deposit, first month), so
+    // their tenancies are targets too.
+    .in("status", ["active", "ended", "upcoming"])
     .returns<
       {
         id: string;
         tenant_id: string;
-        status: "active" | "ended";
+        status: "active" | "ended" | "upcoming";
         start_date: string;
         tenants: TenantRel | TenantRel[] | null;
       }[]
@@ -318,10 +320,16 @@ export async function loadPayerTenancies(
 
 /** payer key → tenancy id. Contested keys (a tenant who moved rooms, two
  *  tenants with identical names) go to one tenancy deterministically:
- *  active beats ended, then the latest start_date. */
+ *  active beats upcoming beats ended, then the latest start_date. */
+const PAYER_STATUS_RANK: Record<PayerTenancy["status"], number> = {
+  active: 0,
+  upcoming: 1,
+  ended: 2,
+};
 export function buildPayerIndex(rows: PayerTenancy[]): Map<string, string> {
   const ordered = [...rows].sort((a, b) => {
-    if (a.status !== b.status) return a.status === "active" ? -1 : 1;
+    if (a.status !== b.status)
+      return PAYER_STATUS_RANK[a.status] - PAYER_STATUS_RANK[b.status];
     return b.start_date.localeCompare(a.start_date);
   });
   const index = new Map<string, string>();

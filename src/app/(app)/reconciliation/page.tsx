@@ -58,6 +58,9 @@ function monthLabel(monthIso: string) {
   return d.toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
+/** Assign dropdown order: current tenants, then upcoming, then past. */
+const ASSIGN_RANK = { active: 0, upcoming: 1, ended: 2 } as const;
+
 const STATUS_PILL: Record<FilterKey, string> = {
   match: "bg-green-100 text-green-900",
   mismatch: "bg-orange-100 text-orange-900",
@@ -140,7 +143,7 @@ export default async function ReconciliationPage({ searchParams }: PageProps) {
   };
   type ActiveTenancyRow = {
     id: string;
-    status: "active" | "ended";
+    status: "active" | "ended" | "upcoming";
     monthly_rent: number;
     tenants: { full_name: string } | { full_name: string }[] | null;
     rooms:
@@ -209,8 +212,9 @@ export default async function ReconciliationPage({ searchParams }: PageProps) {
       .select("id, raw_description, amount, deposit_date, suspect_payment_id")
       .is("resolved_at", null)
       .order("created_at"),
-    // Ended tenancies stay assignable — a late payment or a prepayment can
-    // belong to a past tenant. The bulk form below filters back to active.
+    // Ended tenancies stay assignable (a late payment can belong to a past
+    // tenant) and so do upcoming ones (deposit or first month paid before
+    // move-in). The bulk form below filters back to active.
     supabase
       .from("tenancies")
       .select(
@@ -219,7 +223,7 @@ export default async function ReconciliationPage({ searchParams }: PageProps) {
          rooms(room_number, properties(building_name, street_address, unit_number)),
          payments(amount, paid_on, payment_type)`,
       )
-      .in("status", ["active", "ended"])
+      .in("status", ["active", "ended", "upcoming"])
       .returns<ActiveTenancyRow[]>(),
     fetchLedgerSidecars(supabase),
     // Every bank-statement credit dated in the month — assigned, unassigned,
@@ -381,7 +385,7 @@ export default async function ReconciliationPage({ searchParams }: PageProps) {
   }));
 
   // Assign options + bulk-payment tenants share the tenancies query. Current
-  // tenants list first; past tenants follow, flagged "ended".
+  // tenants list first, then upcoming ones, then past tenants, each flagged.
   const assignTenants: AssignTenantOption[] = (activeTenancyData ?? [])
     .map((t) => {
       const tenant = one(t.tenants);
@@ -395,14 +399,13 @@ export default async function ReconciliationPage({ searchParams }: PageProps) {
         .join(" · ");
       return {
         tenancyId: t.id,
-        label: t.status === "ended" ? `${parts} · ended` : parts,
+        label: t.status === "active" ? parts : `${parts} · ${t.status}`,
         ended: t.status === "ended",
+        rank: ASSIGN_RANK[t.status],
       };
     })
-    .sort(
-      (a, b) =>
-        Number(a.ended) - Number(b.ended) || a.label.localeCompare(b.label),
-    );
+    .sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label))
+    .map(({ tenancyId, label, ended }) => ({ tenancyId, label, ended }));
 
   const bulkTenants: BulkTenant[] = (activeTenancyData ?? [])
     .filter((t) => t.status === "active")

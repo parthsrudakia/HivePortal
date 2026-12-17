@@ -79,11 +79,25 @@ describe("buildPayerIndex / autoAssign", () => {
     expect(index.get("john doe")).toBe("late");
   });
 
+  it("ranks an upcoming tenancy below active and above ended", () => {
+    const index = buildPayerIndex([
+      payerTenancy({ tenancy_id: "past", status: "ended", start_date: "2026-01-01" }),
+      payerTenancy({ tenancy_id: "next", status: "upcoming", start_date: "2027-01-01" }),
+    ]);
+    expect(index.get("john doe")).toBe("next");
+
+    const withActive = buildPayerIndex([
+      payerTenancy({ tenancy_id: "next", status: "upcoming", start_date: "2027-01-01" }),
+      payerTenancy({ tenancy_id: "now", status: "active", start_date: "2026-06-01" }),
+    ]);
+    expect(withActive.get("john doe")).toBe("now");
+  });
+
   it("lets a stale alias on another tenant's own name capture their rent", () => {
     // Sep 2026 incident. A misassigned deposit left an alias mapping
     // "tanvi mahadik" — Tanvi's OWN payer key — onto Ankush's tenant record.
-    // It lay dormant while his tenancy was `upcoming` (loadPayerTenancies only
-    // loads active/ended), then his Sep 1 start beat her Aug 1 on the
+    // It lay dormant while his tenancy was `upcoming` (loadPayerTenancies then
+    // only loaded active/ended), then his Sep 1 start beat her Aug 1 on the
     // latest-start tiebreak and swallowed her September rent.
     //
     // The index behaviour below is correct and deliberate; what must never
