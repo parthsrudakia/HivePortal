@@ -36,6 +36,14 @@ describe("matchUnitByAddress", () => {
     );
   });
 
+  it("reads a unit label glued to its number", () => {
+    const erie = [unit("erie-4", "69 Erie Street", "4"), unit("erie-3", "69 Erie Street", "3")];
+    expect(
+      matchUnitByAddress("69 ERIE ST FL4, JERSEY CITY NJ 07302-2418", erie),
+    ).toBe("erie-4");
+    expect(matchUnitByAddress("69 ERIE ST APT3", erie)).toBe("erie-3");
+  });
+
   it("ignores the city/state/zip saved after the unit's street", () => {
     expect(
       matchUnitByAddress("628 SUMMIT AVE UNIT 1001, JERSEY CITY NJ 07306-3705", units),

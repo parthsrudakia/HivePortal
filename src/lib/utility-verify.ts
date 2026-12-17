@@ -140,6 +140,8 @@ const tokens = (s: string) =>
     .replace(/\bjohn\s+f\.?\s+kennedy\b/g, "jfk")
     .replace(/[^a-z0-9#]+/g, " ")
     .replace(/#/g, " ")
+    // PSE&G glues the unit label to its number ("69 ERIE ST FL4").
+    .replace(/\b(apt|unit|suite|ste|fl|floor)(\d+[a-z]?)\b/g, "$1 $2")
     .split(" ")
     .filter(Boolean)
     .map((t) => SUFFIXES[t] ?? t);
