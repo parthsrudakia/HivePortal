@@ -37,6 +37,14 @@ type AgreementInputSnapshot = {
   proRateRent?: string;
 };
 
+/** An agreement sent this recently is offered on its room's listing-to-fill
+ *  even when its lease starts before the room's last vacant date. */
+const RECENT_AGREEMENT_DAYS = 30;
+
+function recentAgreementCutoff(): number {
+  return Date.now() - RECENT_AGREEMENT_DAYS * 86_400_000;
+}
+
 export default async function NewTenantPage({ searchParams }: PageProps) {
   const { room_id, agreement } = await searchParams;
   const defaultRoomId =
@@ -115,10 +123,12 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
   );
 
   // Agreements sent for each of those rooms, for the per-room dropdown: still
-  // outstanding or signed, not yet on a tenancy, and with a lease starting on
-  // or after the room's last vacant date (the day after its latest move-out),
-  // so agreements from before the previous tenant aren't offered. Agreements
-  // sent before the room became mandatory carry no room and can't be listed.
+  // outstanding or signed, not yet on a tenancy, and either with a lease
+  // starting on or after the room's last vacant date (the day after its
+  // latest move-out) or sent in the last 30 days, whatever its start date.
+  // Older agreements from before the previous tenant aren't offered.
+  // Agreements sent before the room became mandatory carry no room and can't
+  // be listed.
   const agreementsByRoom = new Map<string, RoomAgreementOption[]>();
   if (pendingRooms.length > 0) {
     const lastMoveOut = new Map<string, string>();
@@ -130,9 +140,10 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
         .at(-1);
       if (latest) lastMoveOut.set(r.id, latest);
     }
+    const recentCutoff = recentAgreementCutoff();
     const { data: sent } = await supabase
       .from("agreement_requests")
-      .select("id, status, tenant_name, room_id, input")
+      .select("id, status, tenant_name, room_id, sent_at, input")
       .in(
         "room_id",
         pendingRooms.map((r) => r.id),
@@ -145,7 +156,9 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
       const start = ((a.input ?? {}) as AgreementInputSnapshot).leaseStartDate;
       if (!start) continue;
       const movedOut = lastMoveOut.get(a.room_id);
-      if (movedOut && start <= movedOut) continue;
+      const startsAfterVacancy = !movedOut || start > movedOut;
+      const sentRecently = new Date(a.sent_at).getTime() >= recentCutoff;
+      if (!startsAfterVacancy && !sentRecently) continue;
       const list = agreementsByRoom.get(a.room_id) ?? [];
       list.push({
         id: a.id,
