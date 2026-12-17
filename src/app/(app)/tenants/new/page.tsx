@@ -5,6 +5,9 @@ import { AddTenantForm } from "./add-tenant-form";
 import { RestoreListingButton } from "./restore-listing";
 import { AgreementPicker, type RoomAgreementOption } from "./agreement-picker";
 import { fetchAssignableRooms } from "../room-options";
+import { addDaysISO, todayISO } from "@/lib/date";
+import { bankPayerNameDisplay } from "@/lib/reconciliation/parsers";
+import { namesLookSimilar } from "@/lib/reconciliation/similar-name";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +43,10 @@ type AgreementInputSnapshot = {
 /** An agreement sent this recently is offered on its room's listing-to-fill
  *  even when its lease starts before the room's last vacant date. */
 const RECENT_AGREEMENT_DAYS = 30;
+
+/** How far back an unassigned bank transaction is checked for a name similar
+ *  to the person an agreement went out to. */
+const SIMILAR_TRANSACTION_DAYS = 45;
 
 function recentAgreementCutoff(): number {
   return Date.now() - RECENT_AGREEMENT_DAYS * 86_400_000;
@@ -151,6 +158,30 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
       .in("status", ["pending", "signed"])
       .is("assigned_tenancy_id", null)
       .order("sent_at", { ascending: false });
+
+    // Unassigned bank transactions from the last 45 days, to hint beside a
+    // person's name that money under a similar name has come in. Read-only:
+    // nothing is assigned from here. Dismissed rows and not-rent payers are
+    // left out, as on Reconciliation. RLS limits these tables to people with
+    // the ledger permission; everyone else simply gets no hint.
+    const [{ data: unassigned }, { data: ignored }] = await Promise.all([
+      supabase
+        .from("reconciliation_deposits")
+        .select("payer_key, raw_description, amount, deposit_date")
+        .is("payment_id", null)
+        .is("dismissed_at", null)
+        .gte("deposit_date", addDaysISO(todayISO(), -SIMILAR_TRANSACTION_DAYS))
+        .order("deposit_date", { ascending: false }),
+      supabase.from("ignored_payers").select("payer_key"),
+    ]);
+    const ignoredKeys = new Set((ignored ?? []).map((p) => p.payer_key));
+    const openTransactions = (unassigned ?? [])
+      .filter((d) => !ignoredKeys.has(d.payer_key))
+      .map((d) => ({
+        payer: bankPayerNameDisplay(d.raw_description) || d.payer_key,
+        amount: Number(d.amount),
+        date: d.deposit_date,
+      }));
     for (const a of sent ?? []) {
       if (!a.room_id) continue;
       const start = ((a.input ?? {}) as AgreementInputSnapshot).leaseStartDate;
@@ -165,6 +196,9 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
         tenantName: a.tenant_name,
         startDate: start,
         signed: a.status === "signed",
+        similarTransactions: openTransactions.filter((t) =>
+          namesLookSimilar(a.tenant_name, t.payer),
+        ),
       });
       agreementsByRoom.set(a.room_id, list);
     }
