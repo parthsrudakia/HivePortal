@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { one } from "@/lib/relations";
 import { AddTenantForm } from "./add-tenant-form";
 import { RestoreListingButton } from "./restore-listing";
+import { AgreementPicker, type RoomAgreementOption } from "./agreement-picker";
 import { fetchAssignableRooms } from "../room-options";
 
 export const dynamic = "force-dynamic";
@@ -55,7 +56,9 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
   if (agreementId) {
     const { data: request } = await supabase
       .from("agreement_requests")
-      .select("id, status, tenant_name, recipient_email, signed_pdf_path, room_id, input")
+      .select(
+        "id, status, tenant_name, recipient_email, signed_pdf_path, room_id, input",
+      )
       .eq("id", agreementId)
       .maybeSingle();
     // An outstanding (pending) request prefills too and attaches its
@@ -102,26 +105,70 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
       .returns<RoomRow[]>(),
   ]);
 
-  const pending = (pendingData ?? [])
-    .filter(
-      (r) =>
-        !r.tenancies.some(
-          (tn) =>
-            tn.status === "upcoming" ||
-            (tn.status === "active" && !tn.move_out_date),
-        ),
-    )
-    .map((r) => {
-      const p = one(r.properties);
-      const unitTitle = p
-        ? `${p.building_name?.trim() || p.street_address} Apt ${p.unit_number}`
-        : "—";
-      return {
-        id: r.id,
-        label: `${unitTitle} · ${r.room_number ?? "Room"}`,
-        total_rent: r.total_rent,
-      };
-    });
+  const pendingRooms = (pendingData ?? []).filter(
+    (r) =>
+      !r.tenancies.some(
+        (tn) =>
+          tn.status === "upcoming" ||
+          (tn.status === "active" && !tn.move_out_date),
+      ),
+  );
+
+  // Agreements sent for each of those rooms, for the per-room dropdown: still
+  // outstanding or signed, not yet on a tenancy, and with a lease starting on
+  // or after the room's last vacant date (the day after its latest move-out),
+  // so agreements from before the previous tenant aren't offered. Agreements
+  // sent before the room became mandatory carry no room and can't be listed.
+  const agreementsByRoom = new Map<string, RoomAgreementOption[]>();
+  if (pendingRooms.length > 0) {
+    const lastMoveOut = new Map<string, string>();
+    for (const r of pendingRooms) {
+      const latest = r.tenancies
+        .map((tn) => tn.move_out_date)
+        .filter((d): d is string => !!d)
+        .sort()
+        .at(-1);
+      if (latest) lastMoveOut.set(r.id, latest);
+    }
+    const { data: sent } = await supabase
+      .from("agreement_requests")
+      .select("id, status, tenant_name, room_id, input")
+      .in(
+        "room_id",
+        pendingRooms.map((r) => r.id),
+      )
+      .in("status", ["pending", "signed"])
+      .is("assigned_tenancy_id", null)
+      .order("sent_at", { ascending: false });
+    for (const a of sent ?? []) {
+      if (!a.room_id) continue;
+      const start = ((a.input ?? {}) as AgreementInputSnapshot).leaseStartDate;
+      if (!start) continue;
+      const movedOut = lastMoveOut.get(a.room_id);
+      if (movedOut && start <= movedOut) continue;
+      const list = agreementsByRoom.get(a.room_id) ?? [];
+      list.push({
+        id: a.id,
+        tenantName: a.tenant_name,
+        startDate: start,
+        signed: a.status === "signed",
+      });
+      agreementsByRoom.set(a.room_id, list);
+    }
+  }
+
+  const pending = pendingRooms.map((r) => {
+    const p = one(r.properties);
+    const unitTitle = p
+      ? `${p.building_name?.trim() || p.street_address} Apt ${p.unit_number}`
+      : "—";
+    return {
+      id: r.id,
+      label: `${unitTitle} · ${r.room_number ?? "Room"}`,
+      total_rent: r.total_rent,
+      agreements: agreementsByRoom.get(r.id) ?? [],
+    };
+  });
 
   return (
     <div className="mx-auto w-full max-w-3xl">
@@ -144,7 +191,8 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
           </h2>
           <p className="mt-1 text-xs text-muted">
             Rooms pulled from Inventory and waiting for a tenant. Pick one to
-            prefill the room below, or restore it to Inventory.
+            prefill the room below, choose a person from the agreements sent for
+            it to prefill their details too, or restore it to Inventory.
           </p>
           <ul className="mt-3 divide-y divide-stone/40">
             {pending.map((p) => (
@@ -162,6 +210,7 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
                   ) : null}
                 </span>
                 <span className="flex shrink-0 items-center gap-3">
+                  <AgreementPicker roomId={p.id} agreements={p.agreements} />
                   <RestoreListingButton roomId={p.id} />
                   <Link
                     href={`/tenants/new?room_id=${p.id}#add-tenant`}
