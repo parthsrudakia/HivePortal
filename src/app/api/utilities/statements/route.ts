@@ -178,9 +178,15 @@ export async function POST(req: Request) {
     });
 
   revalidatePath("/utilities");
+  revalidatePath("/tenants");
   const warnings = [...failures];
   if (!res.extracted.property_id)
     warnings.push("No unit matched the service address — assign it on /utilities.");
+  // An over-$200 bill is charged to the tenants as it lands; if it couldn't
+  // be, say why (it stays flagged on /utilities).
+  const overage = res.overage;
+  if (overage?.error)
+    warnings.push(`Over $200 but the overage was not charged: ${overage.error}`);
   return NextResponse.json(
     {
       bill_id: res.billId,
@@ -188,6 +194,19 @@ export async function POST(req: Request) {
       unit: res.unit?.label ?? null,
       statement_source: bill.source,
       read_by: readBy,
+      overage: overage
+        ? {
+            charged: !overage.error,
+            tenants_charged: overage.charged.length + overage.movedOut.length,
+            amount_charged:
+              Math.round(
+                [...overage.charged, ...overage.movedOut].reduce(
+                  (s, c) => s + c.amount,
+                  0,
+                ) * 100,
+              ) / 100,
+          }
+        : null,
       warnings,
     },
     { status: 201 },

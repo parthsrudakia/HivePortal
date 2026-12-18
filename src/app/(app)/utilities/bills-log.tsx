@@ -280,9 +280,10 @@ export function BillsLog({
 }
 
 /**
- * Alert banner: electric/gas statements whose usage charges (incl. tax,
- * excl. late fees) exceed the $200 lease threshold — the excess is billable
- * to the unit's occupants.
+ * Fallback banner: over-$200 electric/gas bills that are still uncharged.
+ * A new bill's overage is charged automatically when it is saved
+ * (src/lib/utility-overage.ts), so this only lists bills that couldn't be
+ * charged then, and ones logged before automatic charging.
  */
 function OverageFlags({
   bills,
@@ -397,9 +398,16 @@ function OverageFlags({
       {flagged.length > 0 && (
     <div className="mt-4 rounded-2xl border border-red-200 bg-red-50/80 px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm font-semibold text-red-900">
-          ⚡ Over the $200 utility threshold
-        </p>
+        <div>
+          <p className="text-sm font-semibold text-red-900">
+            ⚡ Over $200, not charged yet
+          </p>
+          <p className="mt-0.5 text-xs text-red-900/70">
+            New bills are charged to the tenants automatically. These are
+            here because they couldn&apos;t be (no unit, no billing period,
+            nobody in an AC room) or were logged before that.
+          </p>
+        </div>
         <span className="flex items-center gap-2">
           {canCharge && (confirmCharge === "__all__" ? (
             <>
@@ -979,12 +987,16 @@ function BillCard({
                 startTransition(async () => {
                   const r = await assignBillProperty(bill.id, id || null);
                   if (r?.error) toast.error(r.error);
-                  else
+                  else {
+                    // An over-$200 bill is charged as soon as it has a unit.
+                    const charged = r?.success?.replace("Bill reassigned.", "").trim();
                     toast.success(
                       id
-                        ? "Bill reassigned — future statements from this account will match automatically."
+                        ? `Bill reassigned — future statements from this account will match automatically.${charged ? ` ${charged}` : ""}`
                         : "Bill unassigned.",
                     );
+                    if (r?.warning) toast.warning(r.warning);
+                  }
                 })
               }
             />

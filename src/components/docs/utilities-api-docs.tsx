@@ -93,6 +93,7 @@ export function UtilitiesApiDocs() {
   "unit": "Sample House Apt 3B",
   "statement_source": "pseg",
   "read_by": "agent",
+  "overage": null,
   "warnings": []
 }`}</CodeBlock>
         <p>
@@ -101,6 +102,16 @@ export function UtilitiesApiDocs() {
           portal had to read the statement — <Code>warnings</Code> then lists
           the checks your data failed. <Code>unit</Code> is{" "}
           <Code>null</Code> when no unit matched; an operator assigns it.
+        </p>
+        <p>
+          An electric or gas bill whose usage is over $200 is charged to the
+          unit&apos;s tenants as soon as it is stored, and they are notified.{" "}
+          <Code>overage</Code> is then{" "}
+          <Code>{`{ "charged": true, "tenants_charged": 3, "amount_charged": 41.2 }`}</Code>
+          ; it is <Code>null</Code> for a bill at or under $200. If the bill
+          is over but could not be charged (no unit matched, for example),{" "}
+          <Code>charged</Code> is <Code>false</Code> and{" "}
+          <Code>warnings</Code> says why; the bill is still stored.
         </p>
       </Section>
 

@@ -3,13 +3,18 @@
  * bill — Claude (`extractUtilityBill`, portal upload) or an external agent
  * (`POST /api/utilities/statements`) — it lands in the log through
  * `ingestBill`, so both paths get the same unit-hint override, duplicate
- * guards, compression, and insert-or-clean-up behavior.
+ * guards, compression, and insert-or-clean-up behavior, and an over-$200
+ * bill's overage is charged to the unit's tenants right after the save.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/types";
 import type { ExtractedBill, UnitOption } from "@/lib/utility-extract";
 import { compressStatement } from "@/lib/compress-statement";
+import {
+  autoChargeOverage,
+  type OverageChargeResult,
+} from "@/lib/utility-overage";
 
 type Sb = SupabaseClient<Database>;
 
@@ -91,6 +96,9 @@ export type IngestResult =
       unit: UnitOption | undefined;
       learned: boolean;
       extracted: ExtractedBill;
+      /** The automatic overage charge: null when the bill isn't over $200;
+       *  `error` set when it is over but couldn't be charged. */
+      overage: OverageChargeResult | null;
     }
   | { ok: false; error: string; duplicate?: boolean };
 
@@ -301,5 +309,8 @@ export async function ingestBill(
     unit: units.find((u) => u.id === extracted.property_id),
     learned,
     extracted,
+    // The bill is saved either way; a charge that can't be made leaves the
+    // bill flagged on /utilities.
+    overage: await autoChargeOverage(sb, bill.id),
   };
 }
