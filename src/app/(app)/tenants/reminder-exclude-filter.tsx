@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export type OwingTenant = {
   id: string;
@@ -18,7 +18,7 @@ const fmt = (n: number) =>
  * the tenants who should NOT be reminded this time.
  */
 export function ReminderExcludeFilter({
-  tenants,
+  tenants: unsorted,
   excluded,
   onChange,
   disabled = false,
@@ -28,6 +28,14 @@ export function ReminderExcludeFilter({
   onChange: (next: Set<string>) => void;
   disabled?: boolean;
 }) {
+  // Biggest balance first (then by name), in the picker and the copied list.
+  const tenants = useMemo(
+    () =>
+      [...unsorted].sort(
+        (a, b) => b.balance - a.balance || a.name.localeCompare(b.name),
+      ),
+    [unsorted],
+  );
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState(false);
