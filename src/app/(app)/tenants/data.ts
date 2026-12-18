@@ -92,6 +92,7 @@ export const getEndedTenancies = cache(async () => {
     .select(
       `id, monthly_rent, first_month_rent, last_month_rent, security_deposit, start_date, move_out_date, paused_at,
        balance_dismissed_at, room_id,
+       deposit_returned_amount, deposit_returned_at, deposit_returned_by,
        tenants(id, full_name),
        rooms(room_number, pending_tenant, has_ac, property_id,
              properties(building_name, street_address, unit_number)),

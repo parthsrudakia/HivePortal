@@ -1194,6 +1194,49 @@ export async function dismissEndedBalance(formData: FormData) {
   revalidatePath("/tenants/history");
 }
 
+// ----- Past move-outs: "deposit given back" tick -----
+// A tally only: records the amount handed back on the tenancy (null = not
+// ticked). It posts nothing to the ledger and changes no balance.
+
+export async function setDepositReturned(
+  tenancyId: string,
+  amount: number | null,
+): Promise<{ error?: string }> {
+  await assertSection("tenants");
+  if (!(await hasPermission("ledger"))) return { error: LEDGER_ADMIN_ERROR };
+  if (!isValid(zUuid, tenancyId)) return { error: "Unknown tenancy." };
+  if (
+    amount !== null &&
+    !isValid(z.number().finite().min(0).max(1_000_000), amount)
+  ) {
+    return { error: "Enter a valid amount." };
+  }
+
+  const supabase = await createClient();
+  const user = await getSessionUser();
+  const { data, error } = await supabase
+    .from("tenancies")
+    .update(
+      amount === null
+        ? {
+            deposit_returned_amount: null,
+            deposit_returned_at: null,
+            deposit_returned_by: null,
+          }
+        : {
+            deposit_returned_amount: Math.round(amount * 100) / 100,
+            deposit_returned_at: new Date().toISOString(),
+            deposit_returned_by: user?.email ?? null,
+          },
+    )
+    .eq("id", tenancyId)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: "Couldn't save. Nothing was changed." };
+  revalidatePath("/tenants");
+  return {};
+}
+
 export async function undismissEndedBalance(formData: FormData) {
   await assertSection("tenants");
   const tenancy_id = String(formData.get("tenancy_id") ?? "");

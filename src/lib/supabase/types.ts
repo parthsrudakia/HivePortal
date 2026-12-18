@@ -2555,6 +2555,9 @@ export type Database = {
           balance_dismissed_at: string | null
           balance_dismissed_by: string | null
           created_at: string
+          deposit_returned_amount: number | null
+          deposit_returned_at: string | null
+          deposit_returned_by: string | null
           first_month_rent: number | null
           id: string
           last_month_rent: number | null
@@ -2581,6 +2584,9 @@ export type Database = {
           balance_dismissed_at?: string | null
           balance_dismissed_by?: string | null
           created_at?: string
+          deposit_returned_amount?: number | null
+          deposit_returned_at?: string | null
+          deposit_returned_by?: string | null
           first_month_rent?: number | null
           id?: string
           last_month_rent?: number | null
@@ -2606,6 +2612,9 @@ export type Database = {
           balance_dismissed_at?: string | null
           balance_dismissed_by?: string | null
           created_at?: string
+          deposit_returned_amount?: number | null
+          deposit_returned_at?: string | null
+          deposit_returned_by?: string | null
           first_month_rent?: number | null
           id?: string
           last_month_rent?: number | null

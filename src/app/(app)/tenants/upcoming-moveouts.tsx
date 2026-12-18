@@ -1,7 +1,11 @@
+"use client";
+
+import { useState, useTransition } from "react";
 import Link from "next/link";
+import { toast } from "sonner";
+import { setDepositReturned } from "./actions";
 import { formatDate } from "@/lib/date";
 import type { UtilityCoverage } from "@/lib/utility-coverage";
-import { UtilityCoverageNote } from "./utility-coverage-note";
 
 export type UpcomingMoveOutRow = {
   tenancyId: string;
@@ -16,6 +20,8 @@ export type UpcomingMoveOutRow = {
   /** Past move-outs only: are the unit's utility bills in for the stay? */
   utilities?: UtilityCoverage;
   /** Past move-outs only: deposit to give back (deposit charged ± balance). */
+  /** Past move-outs only: the "deposit given back" tick (null = not ticked). */
+  returned?: { amount: number; at: string | null; by: string | null } | null;
   refund?: {
     deposit: number;
     balance: number;
@@ -51,7 +57,8 @@ function RoomStatusLine({ status }: { status: RoomStatus }) {
       </Link>
     );
   }
-  const label = status.kind === "transfer" ? "Transferred tenant" : "New tenant";
+  const label =
+    status.kind === "transfer" ? "Transferred tenant" : "New tenant";
   return (
     <span className="text-ink/80">
       {label}:{" "}
@@ -75,46 +82,260 @@ function fmtMoney(n: number) {
   return `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 }
 
-/** "To return $1,300" with the deposit / balance it comes from. */
-function RefundCell({
-  refund,
-  tenantId,
-}: {
-  refund: NonNullable<UpcomingMoveOutRow["refund"]>;
-  tenantId: string;
-}) {
-  const { deposit, balance, toReturn, hasDepositCharge } = refund;
-  const headline =
-    toReturn > 0.005 ? (
-      <span className="font-medium text-green-700">To return {fmtMoney(toReturn)}</span>
-    ) : toReturn < -0.005 ? (
-      <span className="font-medium text-red-700">Owes {fmtMoney(-toReturn)}</span>
-    ) : (
-      <span className="text-muted">Nothing to return</span>
-    );
+type Refund = NonNullable<UpcomingMoveOutRow["refund"]>;
+
+/** "$1,875 deposit − $64.23 owed": where the amount to return comes from. */
+function depositMaths({ deposit, balance }: Refund) {
   const balancePart =
     balance > 0.005
-      ? `− ${fmtMoney(balance)} owed`
+      ? ` − ${fmtMoney(balance)} owed`
       : balance < -0.005
-        ? `+ ${fmtMoney(-balance)} credit`
-        : "no balance";
-  return (
-    <span className="flex shrink-0 flex-col items-end text-right tabular-nums">
-      {headline}
-      <span className="text-xs text-muted">
-        Deposit {fmtMoney(deposit)} {balancePart}
+        ? ` + ${fmtMoney(-balance)} credit`
+        : "";
+  return `${fmtMoney(deposit)} deposit${balancePart}`;
+}
+
+function RefundAmount({ refund }: { refund: Refund | undefined }) {
+  const toReturn = refund?.toReturn ?? 0;
+  if (toReturn > 0.005) {
+    return (
+      <span className="font-medium text-green-700">{fmtMoney(toReturn)}</span>
+    );
+  }
+  if (toReturn < -0.005) {
+    return (
+      <span className="font-medium text-red-700">
+        Owes {fmtMoney(-toReturn)}
       </span>
-      {!hasDepositCharge && (
-        <Link
-          href={`/tenants/${tenantId}`}
-          className="mt-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 hover:underline"
-        >
-          ⚠ No deposit charge in ledger — check the full ledger
-        </Link>
-      )}
-    </span>
+    );
+  }
+  return <span className="text-muted">Nothing to return</span>;
+}
+
+/** Past move-outs are grouped by what the team has to do next. */
+type GroupKey = "ready" | "waiting" | "check";
+
+const GROUPS: {
+  key: GroupKey;
+  title: string;
+  hint: string;
+  tone: string;
+  dot: string;
+}[] = [
+  {
+    key: "ready",
+    title: "Ready to return",
+    hint: "utility bills are in for the whole stay",
+    tone: "text-green-800",
+    dot: "bg-green-600",
+  },
+  {
+    key: "waiting",
+    title: "Waiting on utility bills",
+    hint: "don't settle yet",
+    tone: "text-amber-800",
+    dot: "bg-amber-500",
+  },
+  {
+    key: "check",
+    title: "Needs a check",
+    hint: "no deposit charge in the ledger",
+    tone: "text-red-700",
+    dot: "bg-red-600",
+  },
+];
+
+function groupOf(r: UpcomingMoveOutRow): GroupKey {
+  if (r.refund && !r.refund.hasDepositCharge) return "check";
+  if (r.utilities && r.utilities.status !== "covered") return "waiting";
+  return "ready";
+}
+
+/** One compact line: tenant and room, a short note, who has the room now
+ * (past) or the move-out date (upcoming), then the amount. */
+function MoveOutRow({
+  r,
+  past,
+  group,
+  canMarkReturned = false,
+}: {
+  r: UpcomingMoveOutRow;
+  past: boolean;
+  group?: GroupKey;
+  canMarkReturned?: boolean;
+}) {
+  // "Deposit given back" tick: a tally only, saved on the tenancy. Ticking
+  // records what is due; the amount can then be clicked and changed.
+  const due = Math.max(r.refund?.toReturn ?? 0, 0);
+  const [given, setGiven] = useState<number | null>(r.returned?.amount ?? null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, startSaving] = useTransition();
+  const ticked = given !== null || editing;
+
+  const save = (amount: number | null) => {
+    const before = given;
+    setGiven(amount);
+    setEditing(false);
+    startSaving(async () => {
+      const res = await setDepositReturned(r.tenancyId, amount);
+      if (res.error) {
+        setGiven(before);
+        toast.error(res.error);
+      }
+    });
+  };
+  const openEditor = () => {
+    setDraft(given !== null ? String(given) : "");
+    setEditing(true);
+  };
+  const commitDraft = () => {
+    const text = draft.replace(/[$,\s]/g, "");
+    const amount = Number(text);
+    if (text === "") return setEditing(false); // nothing typed: leave as it was
+    if (!Number.isFinite(amount) || amount < 0) {
+      toast.error("Enter a valid amount.");
+      return;
+    }
+    save(amount);
+  };
+  // Only worth pointing out when there is a known amount due to compare with.
+  const gap = given !== null && r.refund?.hasDepositCharge ? given - due : 0;
+
+  // The note says why the row sits in its group; the rest is in the hover.
+  const note =
+    group === "check" ? (
+      <Link
+        href={`/tenants/${r.tenantId}`}
+        className="font-medium text-amber-800 hover:underline"
+      >
+        Check the full ledger
+      </Link>
+    ) : group === "waiting" ? (
+      capitalize(r.utilities?.detail ?? "")
+    ) : group === "ready" && r.refund && Math.abs(r.refund.balance) > 0.005 ? (
+      depositMaths(r.refund)
+    ) : null;
+
+  const hover = past
+    ? [
+        r.refund?.hasDepositCharge ? depositMaths(r.refund) : null,
+        r.utilities
+          ? r.utilities.status === "covered"
+            ? "Full Utility Period Covered"
+            : "Full Utility Period Coverage Pending"
+          : null,
+        r.utilities?.detail || null,
+        r.returned
+          ? `Marked returned${r.returned.at ? ` ${formatDate(r.returned.at.slice(0, 10))}` : ""}${r.returned.by ? ` by ${r.returned.by}` : ""}`
+          : null,
+        `Moved out ${formatDate(r.moveOutDate)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
+
+  return (
+    <li
+      title={hover}
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1 px-5 py-3 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.1fr)_minmax(0,1.1fr)_10rem]"
+    >
+      <div className="order-1 flex min-w-0 items-center gap-3 md:truncate">
+        {past && (
+          <input
+            type="checkbox"
+            checked={ticked}
+            disabled={!canMarkReturned || saving}
+            aria-label={`Deposit given back to ${r.name}`}
+            title={
+              canMarkReturned
+                ? "Tick once the deposit is given back"
+                : "Only ledger operators can tick this"
+            }
+            onChange={(e) => {
+              if (!e.target.checked) save(null);
+              // Nothing known to be due: ask for the amount instead of saving $0.
+              else if (due > 0.005) save(due);
+              else openEditor();
+            }}
+            className="size-4 shrink-0 cursor-pointer accent-accent disabled:cursor-not-allowed"
+          />
+        )}
+        <span className="min-w-0 md:truncate">
+          <Link
+            href={`/tenants/${r.tenantId}`}
+            className={`font-medium hover:text-accent-text ${
+              given !== null ? "text-muted" : "text-ink"
+            }`}
+          >
+            {r.name}
+          </Link>
+          <span className="ml-2 text-xs text-muted">
+            {[r.unitLabel, r.roomLabel].filter(Boolean).join(" · ") || "—"}
+          </span>
+        </span>
+      </div>
+      <div className="order-3 col-span-2 min-w-0 text-xs text-muted empty:hidden md:order-2 md:col-span-1 md:truncate md:empty:block">
+        {note}
+      </div>
+      <div className="order-4 col-span-2 min-w-0 text-xs md:order-3 md:col-span-1 md:truncate">
+        {past ? (
+          r.roomStatus && <RoomStatusLine status={r.roomStatus} />
+        ) : (
+          <span className="tabular-nums text-muted">
+            Moves out {formatDate(r.moveOutDate)}
+          </span>
+        )}
+      </div>
+      <div className="order-2 text-right tabular-nums md:order-4">
+        {past && editing ? (
+          <input
+            autoFocus
+            inputMode="decimal"
+            value={draft}
+            placeholder="Amount"
+            aria-label={`Amount given back to ${r.name}`}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commitDraft}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitDraft();
+              if (e.key === "Escape") setEditing(false);
+            }}
+            className="w-28 rounded-lg border border-stone bg-white px-2 py-1 text-right text-sm outline-none focus:border-accent"
+          />
+        ) : past && given !== null ? (
+          <>
+            <button
+              type="button"
+              disabled={!canMarkReturned}
+              onClick={openEditor}
+              title={canMarkReturned ? "Click to change the amount" : undefined}
+              className="font-medium text-ink enabled:hover:text-accent-text"
+            >
+              Returned {fmtMoney(given)}
+            </button>
+            {Math.abs(gap) > 0.005 && (
+              <span className="block text-xs text-amber-800">
+                {fmtMoney(Math.abs(gap))} {gap < 0 ? "less" : "more"} than due
+              </span>
+            )}
+          </>
+        ) : past ? (
+          <RefundAmount refund={r.refund} />
+        ) : (
+          <span className="text-ink/80">{fmtMoney(r.monthlyRent)}/mo</span>
+        )}
+      </div>
+    </li>
   );
 }
+
+function capitalize(s: string) {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+const listCard =
+  "divide-y divide-stone/30 overflow-hidden rounded-xl bg-white text-sm shadow-sm";
 
 /**
  * "Upcoming move-outs" — still-active tenancies with a scheduled move-out
@@ -124,14 +345,21 @@ function RefundCell({
  * already-departed tenants who still owe.) Collapsed by default.
  *
  * With `past`, the same list renders as "Past move-outs" — tenants whose
- * move-out fell in the last 30 days, regardless of balance.
+ * move-out fell in the previous calendar month (`monthName`), regardless of balance, grouped by what
+ * to do next: ready to return, waiting on utility bills, needs a check.
  */
 export function UpcomingMoveOuts({
   rows,
   past = false,
+  monthName,
+  canMarkReturned = false,
 }: {
   rows: UpcomingMoveOutRow[];
   past?: boolean;
+  /** Past only: the month the list covers, e.g. "November". */
+  monthName?: string;
+  /** Past only: may this user tick "deposit given back"? (ledger permission) */
+  canMarkReturned?: boolean;
 }) {
   if (rows.length === 0) return null;
 
@@ -146,48 +374,52 @@ export function UpcomingMoveOuts({
           <span className="font-display text-accent-text">move-outs</span>
         </h2>
         <span className="text-xs text-muted">
-          {rows.length} {past ? "in the last 30 days" : "scheduled"}
+          {rows.length}{" "}
+          {past ? `in ${monthName ?? "the previous month"}` : "scheduled"}
         </span>
       </summary>
 
-      <ul className="mt-4 flex flex-col gap-1.5">
-        {rows.map((r) => (
-          <li
-            key={r.tenancyId}
-            className="flex flex-wrap items-center gap-3 rounded-xl bg-white px-4 py-3 text-sm shadow-sm"
-          >
-            <div className="min-w-0 flex-1">
-              <Link
-                href={`/tenants/${r.tenantId}`}
-                className="text-ink hover:text-accent-text"
-              >
-                {r.name}
-              </Link>
-              <p className="text-xs text-muted">
-                {[r.unitLabel, r.roomLabel].filter(Boolean).join(" · ") || "—"}
-              </p>
-              {r.roomStatus && (
-                <p className="mt-1 text-xs">
-                  <RoomStatusLine status={r.roomStatus} />
-                </p>
-              )}
+      {past ? (
+        GROUPS.map((g) => {
+          const groupRows = rows.filter((r) => groupOf(r) === g.key);
+          if (groupRows.length === 0) return null;
+          return (
+            <div key={g.key} className="mt-5">
+              <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 px-1">
+                <h3
+                  className={`flex items-center gap-2 text-xs font-semibold uppercase tracking-wide ${g.tone}`}
+                >
+                  <span
+                    aria-hidden
+                    className={`size-1.5 rounded-full ${g.dot}`}
+                  />
+                  {g.title} ({groupRows.length})
+                  <span className="font-normal normal-case tracking-normal text-muted">
+                    · {g.hint}
+                  </span>
+                </h3>
+              </div>
+              <ul className={listCard}>
+                {groupRows.map((r) => (
+                  <MoveOutRow
+                    key={r.tenancyId}
+                    r={r}
+                    past
+                    group={g.key}
+                    canMarkReturned={canMarkReturned}
+                  />
+                ))}
+              </ul>
             </div>
-            {past && r.refund ? (
-              <span className="flex shrink-0 flex-col items-end text-right">
-                <RefundCell refund={r.refund} tenantId={r.tenantId} />
-                {r.utilities && <UtilityCoverageNote coverage={r.utilities} />}
-              </span>
-            ) : (
-              <span className="shrink-0 tabular-nums text-muted">
-                {fmtMoney(r.monthlyRent)}/mo
-              </span>
-            )}
-            <span className="shrink-0 rounded-full bg-warm px-2.5 py-1 text-xs font-medium uppercase tracking-wide text-ink/70">
-              {past ? "Moved out" : "Moves out"} {formatDate(r.moveOutDate)}
-            </span>
-          </li>
-        ))}
-      </ul>
+          );
+        })
+      ) : (
+        <ul className={`mt-4 ${listCard}`}>
+          {rows.map((r) => (
+            <MoveOutRow key={r.tenancyId} r={r} past={false} />
+          ))}
+        </ul>
+      )}
     </details>
   );
 }

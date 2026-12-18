@@ -265,6 +265,9 @@ async function SideListsSection() {
     paused_at: string | null;
     balance_dismissed_at: string | null;
     room_id: string | null;
+    deposit_returned_amount: number | null;
+    deposit_returned_at: string | null;
+    deposit_returned_by: string | null;
     tenants:
       | { id: string; full_name: string }
       | { id: string; full_name: string }[]
@@ -400,9 +403,15 @@ async function SideListsSection() {
     .filter((r) => r.tenantId)
     .sort((a, b) => a.moveOutDate.localeCompare(b.moveOutDate));
 
-  // Ended tenancies whose last day fell in the past 30 days, most recent
-  // first. Tenants who just moved to another room aren't departures.
-  const pastCutoff = addDaysISO(today, -30);
+  // Ended tenancies whose last day fell in the previous calendar month (in
+  // December: any day in November), most recent first. Tenants who just
+  // moved to another room aren't departures.
+  const thisMonthStart = `${today.slice(0, 7)}-01`;
+  const pastMonthStart = `${addDaysISO(thisMonthStart, -1).slice(0, 7)}-01`;
+  const pastMonthName = new Date(`${pastMonthStart}T00:00:00Z`).toLocaleString(
+    "en-US",
+    { month: "long", timeZone: "UTC" },
+  );
   const endedRows = (endedData ?? []) as EndedRow[];
 
   // Who holds each room now: active tenancies first, then upcoming move-ins
@@ -468,8 +477,8 @@ async function SideListsSection() {
     .filter(
       (t) =>
         t.move_out_date &&
-        t.move_out_date >= pastCutoff &&
-        t.move_out_date < today,
+        t.move_out_date >= pastMonthStart &&
+        t.move_out_date < thisMonthStart,
     )
     .map((t) => {
       const tenant = one(t.tenants);
@@ -485,6 +494,14 @@ async function SideListsSection() {
         monthlyRent: Number(t.monthly_rent),
         roomStatus: roomStatusFor(t),
         utilities: coverageFor(t),
+        returned:
+          t.deposit_returned_amount == null
+            ? null
+            : {
+                amount: Number(t.deposit_returned_amount),
+                at: t.deposit_returned_at,
+                by: t.deposit_returned_by,
+              },
         // Tenant-wide, like the balance: deposit charged ± what's owed.
         refund: tenant?.id
           ? depositReturn(
@@ -498,15 +515,18 @@ async function SideListsSection() {
     .filter((r) => r.tenantId && !tl.activeTenants.has(r.tenantId))
     .sort((a, b) => b.moveOutDate.localeCompare(a.moveOutDate));
 
+  const canLedger = await hasPermission("ledger");
   return (
     <>
       <UpcomingTenants rows={upcomingRows} />
       <UpcomingMoveOuts rows={moveOutRows} />
-      <UpcomingMoveOuts rows={pastMoveOutRows} past />
-      <FormerTenants
-        rows={formerRows}
-        canDismiss={await hasPermission("ledger")}
+      <UpcomingMoveOuts
+        rows={pastMoveOutRows}
+        past
+        monthName={pastMonthName}
+        canMarkReturned={canLedger}
       />
+      <FormerTenants rows={formerRows} canDismiss={canLedger} />
     </>
   );
 }
