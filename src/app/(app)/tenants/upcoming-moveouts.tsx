@@ -235,13 +235,60 @@ function MoveOutRow({
         .join(" · ")
     : undefined;
 
+  const amount = (
+    <>
+      {past && editing ? (
+        <input
+          autoFocus
+          inputMode="decimal"
+          value={draft}
+          placeholder="Amount"
+          aria-label={`Amount given back to ${r.name}`}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commitDraft}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitDraft();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          className="w-28 rounded-lg border border-stone bg-white px-2 py-1 text-sm outline-none focus:border-accent"
+        />
+      ) : past && given !== null ? (
+        <>
+          <button
+            type="button"
+            disabled={!canMarkReturned}
+            onClick={openEditor}
+            title={canMarkReturned ? "Click to change the amount" : undefined}
+            className="font-medium text-ink enabled:hover:text-accent-text"
+          >
+            Returned {fmtMoney(given)}
+          </button>
+          {Math.abs(gap) > 0.005 && (
+            <span className="block text-xs text-amber-800">
+              {fmtMoney(Math.abs(gap))} {gap < 0 ? "less" : "more"} than due
+            </span>
+          )}
+        </>
+      ) : past ? (
+        <RefundAmount refund={r.refund} />
+      ) : (
+        <span className="text-ink/80">{fmtMoney(r.monthlyRent)}/mo</span>
+      )}
+    </>
+  );
+
   return (
     <li
       title={hover}
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1 px-5 py-3 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.1fr)_minmax(0,1.1fr)_10rem]"
+      className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1 px-5 py-3 ${
+        past
+          ? "md:grid-cols-[12rem_minmax(0,1.5fr)_minmax(0,1.1fr)_minmax(0,1.1fr)]"
+          : "md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.1fr)_minmax(0,1.1fr)_10rem]"
+      }`}
     >
-      <div className="order-1 flex min-w-0 items-center gap-3 md:truncate">
-        {past && (
+      {/* Past: the tick and the amount it is about sit together, first. */}
+      {past && (
+        <div className="col-span-2 flex min-w-0 items-center gap-3 tabular-nums md:col-span-1">
           <input
             type="checkbox"
             checked={ticked}
@@ -260,25 +307,26 @@ function MoveOutRow({
             }}
             className="size-4 shrink-0 cursor-pointer accent-accent disabled:cursor-not-allowed"
           />
-        )}
-        <span className="min-w-0 md:truncate">
-          <Link
-            href={`/tenants/${r.tenantId}`}
-            className={`font-medium hover:text-accent-text ${
-              given !== null ? "text-muted" : "text-ink"
-            }`}
-          >
-            {r.name}
-          </Link>
-          <span className="ml-2 text-xs text-muted">
-            {[r.unitLabel, r.roomLabel].filter(Boolean).join(" · ") || "—"}
-          </span>
+          <div className="min-w-0">{amount}</div>
+        </div>
+      )}
+      <div className="col-span-2 min-w-0 md:col-span-1 md:truncate">
+        <Link
+          href={`/tenants/${r.tenantId}`}
+          className={`font-medium hover:text-accent-text ${
+            given !== null ? "text-muted" : "text-ink"
+          }`}
+        >
+          {r.name}
+        </Link>
+        <span className="ml-2 text-xs text-muted">
+          {[r.unitLabel, r.roomLabel].filter(Boolean).join(" · ") || "—"}
         </span>
       </div>
-      <div className="order-3 col-span-2 min-w-0 text-xs text-muted empty:hidden md:order-2 md:col-span-1 md:truncate md:empty:block">
+      <div className="col-span-2 min-w-0 text-xs text-muted empty:hidden md:col-span-1 md:truncate md:empty:block">
         {note}
       </div>
-      <div className="order-4 col-span-2 min-w-0 text-xs md:order-3 md:col-span-1 md:truncate">
+      <div className="col-span-2 min-w-0 text-xs md:col-span-1 md:truncate">
         {past ? (
           r.roomStatus && <RoomStatusLine status={r.roomStatus} />
         ) : (
@@ -287,45 +335,11 @@ function MoveOutRow({
           </span>
         )}
       </div>
-      <div className="order-2 text-right tabular-nums md:order-4">
-        {past && editing ? (
-          <input
-            autoFocus
-            inputMode="decimal"
-            value={draft}
-            placeholder="Amount"
-            aria-label={`Amount given back to ${r.name}`}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commitDraft}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") commitDraft();
-              if (e.key === "Escape") setEditing(false);
-            }}
-            className="w-28 rounded-lg border border-stone bg-white px-2 py-1 text-right text-sm outline-none focus:border-accent"
-          />
-        ) : past && given !== null ? (
-          <>
-            <button
-              type="button"
-              disabled={!canMarkReturned}
-              onClick={openEditor}
-              title={canMarkReturned ? "Click to change the amount" : undefined}
-              className="font-medium text-ink enabled:hover:text-accent-text"
-            >
-              Returned {fmtMoney(given)}
-            </button>
-            {Math.abs(gap) > 0.005 && (
-              <span className="block text-xs text-amber-800">
-                {fmtMoney(Math.abs(gap))} {gap < 0 ? "less" : "more"} than due
-              </span>
-            )}
-          </>
-        ) : past ? (
-          <RefundAmount refund={r.refund} />
-        ) : (
-          <span className="text-ink/80">{fmtMoney(r.monthlyRent)}/mo</span>
-        )}
-      </div>
+      {!past && (
+        <div className="col-span-2 tabular-nums md:col-span-1 md:text-right">
+          {amount}
+        </div>
+      )}
     </li>
   );
 }
