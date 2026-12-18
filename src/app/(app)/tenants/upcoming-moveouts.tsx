@@ -211,8 +211,12 @@ function MoveOutRow({
       >
         Check the full ledger
       </Link>
-    ) : group === "waiting" ? (
-      capitalize(r.utilities?.detail ?? "")
+    ) : group === "waiting" && r.utilities?.detail ? (
+      // Why it is waiting ("Bills logged through 11/25/26"): the thing to
+      // act on, so it stands out from the muted text around it.
+      <span className="rounded-md bg-amber-100 px-1.5 py-0.5 font-medium text-amber-900">
+        {capitalize(r.utilities.detail)}
+      </span>
     ) : group === "ready" && r.refund && Math.abs(r.refund.balance) > 0.005 ? (
       depositMaths(r.refund)
     ) : null;
