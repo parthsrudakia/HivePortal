@@ -196,11 +196,24 @@ export default async function NewTenantPage({ searchParams }: PageProps) {
         tenantName: a.tenant_name,
         startDate: start,
         signed: a.status === "signed",
+        latest: false,
         similarTransactions: openTransactions.filter((t) =>
           namesLookSimilar(a.tenant_name, t.payer),
         ),
       });
       agreementsByRoom.set(a.room_id, list);
+    }
+    // When one person has several agreements for the same room, mark the one
+    // sent last. Each list is newest first, so that is the first one seen.
+    for (const list of agreementsByRoom.values()) {
+      const byName = new Map<string, RoomAgreementOption[]>();
+      for (const option of list) {
+        const key = option.tenantName.trim().toLowerCase().replace(/\s+/g, " ");
+        byName.set(key, [...(byName.get(key) ?? []), option]);
+      }
+      for (const same of byName.values()) {
+        if (same.length > 1) same[0].latest = true;
+      }
     }
   }
 

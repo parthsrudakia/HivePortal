@@ -9,6 +9,9 @@ export type RoomAgreementOption = {
   /** Lease start, "YYYY-MM-DD". */
   startDate: string;
   signed: boolean;
+  /** True on the most recently sent agreement when the same person has more
+   *  than one for this room. */
+  latest: boolean;
   /** Unassigned bank transactions from a payer with a similar name (last 45
    *  days, newest first). A hint only: nothing is assigned from here. */
   similarTransactions: { payer: string; amount: number; date: string | null }[];
@@ -124,14 +127,21 @@ export function AgreementPicker({
                   </span>
                 )}
               </span>
-              <span
-                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                  a.signed
-                    ? "bg-accent/15 text-accent-text"
-                    : "bg-warm text-muted"
-                }`}
-              >
-                {a.signed ? "Signed" : "Not signed"}
+              <span className="flex shrink-0 items-center gap-1.5">
+                {a.latest && (
+                  <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Latest
+                  </span>
+                )}
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                    a.signed
+                      ? "bg-accent/15 text-accent-text"
+                      : "bg-warm text-muted"
+                  }`}
+                >
+                  {a.signed ? "Signed" : "Not signed"}
+                </span>
               </span>
             </Link>
           ))}
