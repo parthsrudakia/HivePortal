@@ -117,22 +117,19 @@ export function balanceReminderText(
 
 My records show an outstanding balance of ${amount} on your account from your stay with us. Please submit payment as soon as possible. If you've already paid, let me know.
 
-Thanks
-Vinny`;
+Thanks`;
   const avoid = warnsOfLateFee() ? " to avoid a $50 late fee" : "";
   return lateFeeCharged
     ? `${hi}
 
 My records show an outstanding rent balance of ${amount} on your account, which includes a $50 late fee that has been applied. Please submit payment as soon as possible. If you've already paid, let me know.
 
-Thanks
-Vinny`
+Thanks`
     : `${hi}
 
 My records show an outstanding rent balance of ${amount} on your account. Please submit payment as soon as possible${avoid}. If you've already paid, let me know.
 
-Thanks
-Vinny`;
+Thanks`;
 }
 
 const REMINDER_HTML = `<div style="font-family: 'DM Sans', Arial, sans-serif; color:#1a1a18; max-width:560px; line-height:1.5;">
@@ -330,7 +327,7 @@ export function depositRequestEmailTemplate(opts: { tenantName: string }): {
   const firstName = opts.tenantName.trim().split(/\s+/)[0] || "there";
   const subject = "Reserve your room";
   const zelle = "Vineet.Dutta@hiveNY.com";
-  const message = `Thanks for signing. To reserve the room and take it off the market, please send your security deposit by Zelle to ${zelle}. If you don't use Zelle, reach out to Vinny to discuss other payment options.`;
+  const message = `Thanks for signing. To reserve the room and take it off the market, please send your security deposit by Zelle to ${zelle}. If you don't use Zelle, reach out to discuss other payment options.`;
   // The Zelle address is a link, so it's one tap to copy (Parth, 14 Dec 2026).
   const htmlMessage = escapeHtml(message).replace(
     escapeHtml(zelle),
@@ -674,8 +671,7 @@ ${balanceBreakdownText(detail, amountDue)}
 
 ${closing}
 
-Thanks
-Vinny`
+Thanks`
     : balanceReminderText(amountDue, monthLabel, lateFeeCharged, tenantName, movedOut);
   return { subject, text };
 }
@@ -812,7 +808,7 @@ export async function sendUtilityChargeNoticeGmail(
   n: UtilityChargeNotice,
 ): Promise<SendResult> {
   const subject = utilityChargeSubject(n);
-  const text = utilityChargeText(n, "Thanks\nVinny");
+  const text = utilityChargeText(n, "Thanks");
   const tracked = trackedPlainText(text);
   const result = await sendGmailMessage({ to, subject, text, html: tracked.html });
   await logEmail({
@@ -898,7 +894,7 @@ export async function sendOtherChargeNoticeGmail(
   n: OtherChargeNotice,
 ): Promise<SendResult> {
   const subject = `New charge on your account — please include with your ${n.rentMonthLabel} rent`;
-  const text = otherChargeText(n, "Thanks\nVinny");
+  const text = otherChargeText(n, "Thanks");
   const tracked = trackedPlainText(text);
   const result = await sendGmailMessage({ to, subject, text, html: tracked.html });
   await logEmail({
@@ -1215,8 +1211,7 @@ This is a friendly reminder that your ${nextMonthLabel} rent is due. My records 
 ${breakdown}
 Please include this balance along with your ${nextMonthLabel} rent payment, by the 5th, to avoid a $50 late fee. If you've already taken care of it, please disregard this message.
 
-Thanks
-Vinny`;
+Thanks`;
   const tracked = trackedPlainText(text);
   const result = await sendGmailMessage({ to, subject, text, html: tracked.html });
   await logEmail({

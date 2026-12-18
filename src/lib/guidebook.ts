@@ -355,7 +355,7 @@ Disabled ("paused") cleaners receive nothing while paused.
 ### The three mail channels
 Every tenant message picks its channel by the unit's **New York flag**:
 
-- **Gmail (Vineet's personal account)** — all New York tenant correspondence. Plain text, no HTML, **no Hive branding anywhere**, signed "Vinny"/"Vineet" (the generic rent reminder signs off just "Thanks").
+- **Gmail (Vineet's personal account)** — all New York tenant correspondence. Plain text, no HTML, **no Hive branding anywhere**, signed just "Thanks" with no name (agreement and application emails sign "Best, Vineet").
 - **Outlook (work account)** — non-NY rent reminders, balance reminders and agreements, as branded HTML cards. If Outlook is unconfigured these fall back to the portal sender.
 - **Portal sender (info@hiveny.com via Resend)** — internal/operator mail, cleaner notices, room-change alerts, lease-ending heads-ups, board emails, and the branded non-NY **utility charge** and **new charge** notices. This channel has a free-tier budget (**90/day, 3,000/month**, shown on the Email log); anything over budget parks in a queue that the daily cron drains oldest-first, so nothing is lost — just delayed. Gmail and Outlook sends never count against it.
 

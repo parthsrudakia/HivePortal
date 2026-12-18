@@ -77,7 +77,7 @@ describe("deposit request after signing", () => {
     const mail = outlook.mock.calls[0][0];
     expect(mail.to).toBe("invited@example.com");
     expect(mail.text).toContain(
-      "Thanks for signing. To reserve the room and take it off the market, please send your security deposit by Zelle to Vineet.Dutta@hiveNY.com. If you don't use Zelle, reach out to Vinny to discuss other payment options.",
+      "Thanks for signing. To reserve the room and take it off the market, please send your security deposit by Zelle to Vineet.Dutta@hiveNY.com. If you don't use Zelle, reach out to discuss other payment options.",
     );
     // No half or full amount in the email (Vinny, 12 Dec 2026).
     expect(mail.text).not.toMatch(/half|\$\d/i);
