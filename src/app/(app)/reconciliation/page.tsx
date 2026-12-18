@@ -484,6 +484,13 @@ export default async function ReconciliationPage({ searchParams }: PageProps) {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <a
+            href="#unassigned"
+            title="Jump to the unassigned transactions at the bottom of this page"
+            className="rounded-full bg-accent px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-accent-dark"
+          >
+            Unassigned transactions ({activeUnassignedCount}) ↓
+          </a>
+          <a
             href="/reconciliation/export"
             className="rounded-full border border-stone bg-white px-4 py-2 text-sm text-ink shadow-sm hover:bg-warm"
           >

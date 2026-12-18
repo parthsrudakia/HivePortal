@@ -55,7 +55,7 @@ export function UnassignedSection({
   if (rows.length === 0 && ignoredPayers.length === 0) return null;
 
   return (
-    <section id="unassigned" className="mt-8 rounded-2xl bg-white p-6 shadow-sm">
+    <section id="unassigned" className="mt-8 scroll-mt-20 rounded-2xl bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-medium uppercase tracking-wide text-muted">
