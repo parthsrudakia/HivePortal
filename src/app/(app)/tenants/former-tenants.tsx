@@ -28,6 +28,7 @@ function fmtMoney(n: number) {
  *             off) so the ledger nets to $0.
  *   Dismiss — hides the row here; the debt stays on the ledger and remains
  *             visible (with an Undo) on the Tenant history page.
+ * Collapsed by default, like the move-out lists above it.
  */
 export function FormerTenants({
   rows,
@@ -41,9 +42,12 @@ export function FormerTenants({
   if (open.length === 0) return null;
 
   return (
-    <section className="mt-10">
-      <header className="flex items-end justify-between gap-3">
-        <h2 className="text-xl tracking-tight text-ink">
+    <details className="group mt-10">
+      <summary className="flex cursor-pointer list-none items-end justify-between gap-3 [&::-webkit-details-marker]:hidden">
+        <h2 className="flex items-center gap-2 text-xl tracking-tight text-ink">
+          <span className="text-sm text-muted transition-transform group-open:rotate-90">
+            ▸
+          </span>
           Moved out{" "}
           <span className="font-display text-accent-text">with balance</span>
         </h2>
@@ -61,7 +65,7 @@ export function FormerTenants({
             </>
           ) : null}
         </span>
-      </header>
+      </summary>
 
       <ul className="mt-4 flex flex-col gap-1.5">
         {open.map((r) => (
@@ -114,6 +118,6 @@ export function FormerTenants({
           </li>
         ))}
       </ul>
-    </section>
+    </details>
   );
 }

@@ -24,7 +24,7 @@ export type VacantProperty = {
 
 /**
  * Client-side filter/group/sort over the full active roster. Reads ?q=,
- * ?owing= and ?sort= straight from the URL (written shallowly by the filter
+ * ?owing=, ?new= and ?sort= straight from the URL (written shallowly by the filter
  * controls), so typing re-filters instantly with zero server round trips.
  */
 export function TenantsExplorer({
@@ -41,18 +41,28 @@ export function TenantsExplorer({
     .trim()
     .toLowerCase();
   const owingOnly = useDeferredValue(searchParams.get("owing")) === "1";
+  const newOnly = useDeferredValue(searchParams.get("new")) === "1";
+  // Either filter shows one flat list instead of the per-unit groups.
+  const flatView = owingOnly || newOnly;
 
   const groups: DisplayGroup[] = useMemo(() => {
     const visibleRows = rows.filter((r) => {
       if (owingOnly && r.balance <= 0) return false;
+      if (newOnly && !r.newMoveIn) return false;
       if (!query) return true;
       return r.haystack.includes(query);
     });
 
     // Balance-due view: NOT grouped by property — one flat list ranked by
     // each tenant's own balance, biggest first. The unit shows per-row.
-    if (owingOnly) {
-      const flat = [...visibleRows].sort((a, b) => b.balance - a.balance);
+    // New move-ins view: the same flat list, most recent move-in first.
+    if (flatView) {
+      const flat = [...visibleRows].sort((a, b) =>
+        owingOnly
+          ? b.balance - a.balance
+          : b.start_date.localeCompare(a.start_date) ||
+            a.tenant_name.localeCompare(b.tenant_name),
+      );
       if (flat.length === 0) return []; // let the empty-state message show
       return [
         {
@@ -85,7 +95,7 @@ export function TenantsExplorer({
     const seenPropertyIds = new Set(
       Array.from(groupsMap.values(), (g) => g.propertyId),
     );
-    if (!owingOnly) {
+    if (!flatView) {
       for (const p of vacantProperties) {
         if (seenPropertyIds.has(p.id)) continue;
         if (groupsMap.has(p.label)) continue;
@@ -122,12 +132,18 @@ export function TenantsExplorer({
       });
 
     return grouped;
-  }, [rows, vacantProperties, owingOnly, query]);
+  }, [rows, vacantProperties, owingOnly, newOnly, flatView, query]);
 
   if (groups.length === 0) {
     return (
       <p className="mt-10 rounded-2xl bg-white px-6 py-12 text-center text-sm text-muted shadow-sm">
-        {owingOnly && !query ? (
+        {newOnly && owingOnly ? (
+          "No one who moved in this month has an outstanding balance."
+        ) : newOnly && !query ? (
+          "No one has moved in this month."
+        ) : newOnly ? (
+          `No new move-ins match “${query}”.`
+        ) : owingOnly && !query ? (
           "No tenants have an outstanding balance."
         ) : owingOnly ? (
           `No tenants with a balance match “${query}”.`
@@ -146,12 +162,13 @@ export function TenantsExplorer({
     // key forces a remount when the filter toggles so the expand/collapse
     // state re-initializes (collapsed by default, expanded when owing-only).
     <TenantGroups
-      key={owingOnly ? "owing" : "all"}
+      key={`${owingOnly ? "owing" : "all"}-${newOnly ? "new" : "any"}`}
       groups={groups}
-      defaultExpanded={owingOnly}
+      defaultExpanded={flatView}
       admin={admin}
-      hideGroupHeaders={owingOnly}
+      hideGroupHeaders={flatView}
       openInNewTab={owingOnly}
+      showMoveIn={newOnly}
     />
   );
 }

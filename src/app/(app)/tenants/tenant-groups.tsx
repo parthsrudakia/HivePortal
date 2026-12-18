@@ -11,6 +11,9 @@ export type DisplayRow = {
   tenant_email: string | null;
   tenant_phone: string | null;
   move_out_date: string | null;
+  start_date: string;
+  /** Moved in this calendar month on a first tenancy (not a room transfer). */
+  newMoveIn?: boolean;
   room_number: string | null;
   due: number;
   paid: number;
@@ -59,6 +62,7 @@ export function TenantGroups({
   admin = false,
   hideGroupHeaders = false,
   openInNewTab = false,
+  showMoveIn = false,
 }: {
   groups: DisplayGroup[];
   defaultExpanded?: boolean;
@@ -71,6 +75,8 @@ export function TenantGroups({
   // Open tenant pages in a new tab — used in the balance-only view so the
   // operator can work down the owing list without losing their place.
   openInNewTab?: boolean;
+  // Show each tenant's move-in date: used in the "New move-ins" view.
+  showMoveIn?: boolean;
 }) {
   // Track collapsed groups by label; empty = everything expanded. Start with
   // every property collapsed each time the page opens — unless defaultExpanded
@@ -268,6 +274,11 @@ export function TenantGroups({
                                 {[r.tenant_email, r.tenant_phone]
                                   .filter(Boolean)
                                   .join(" · ")}
+                              </p>
+                            )}
+                            {showMoveIn && (
+                              <p className="mt-1 text-sm text-accent-text">
+                                Moved in {formatDate(r.start_date)}
                               </p>
                             )}
                             {r.move_out_date && (

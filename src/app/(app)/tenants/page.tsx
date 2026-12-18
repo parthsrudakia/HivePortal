@@ -5,7 +5,7 @@ import { hasPermission } from "@/lib/section-access";
 import { one } from "@/lib/relations";
 import { SearchInput } from "@/components/search-input";
 import { KpiRowSkeleton, TableSkeleton } from "@/components/section-skeletons";
-import { BalanceFilter } from "./balance-filter";
+import { BalanceFilter, NewMoveInsFilter } from "./balance-filter";
 import { RentReminderButton } from "./rent-reminder-button";
 import { computeLedger, depositReturn } from "@/lib/rent";
 import {
@@ -532,9 +532,10 @@ async function SideListsSection() {
 }
 
 async function TenantTrackerSection() {
-  const [{ rows, error }, { data: allProps }] = await Promise.all([
+  const [{ rows, error }, { data: allProps }, endedRes] = await Promise.all([
     getRowsWithStatus(),
     getAllProperties(),
+    getEndedTenancies(),
   ]);
 
   if (error) {
@@ -542,6 +543,16 @@ async function TenantTrackerSection() {
   }
 
   const admin = await hasPermission("ledger");
+
+  // "New move-ins" filter: tenancies that started this calendar month. A
+  // tenant with an earlier, ended stay changed rooms (or came back), so they
+  // aren't new.
+  const monthStart = `${todayISO().slice(0, 7)}-01`;
+  const hadEarlierStay = new Set<string>();
+  for (const t of endedRes.data ?? []) {
+    const tid = one(t.tenants)?.id;
+    if (tid) hadEarlierStay.add(tid);
+  }
 
   const trackerRows: TrackerRow[] = rows.map((r) => {
     const tenant = one(r.tenants);
@@ -554,6 +565,9 @@ async function TenantTrackerSection() {
       tenant_email: tenant?.email ?? null,
       tenant_phone: tenant?.phone ?? null,
       move_out_date: r.move_out_date,
+      start_date: r.start_date,
+      newMoveIn:
+        r.start_date >= monthStart && !hadEarlierStay.has(r.tenant_id),
       room_number: room?.room_number ?? null,
       due: r.due,
       paid: r.paidThisMonth,
@@ -653,6 +667,7 @@ export default function TenantsPage() {
           ariaLabel="Search tenants"
         />
         <BalanceFilter />
+        <NewMoveInsFilter />
       </div>
 
       <Suspense
