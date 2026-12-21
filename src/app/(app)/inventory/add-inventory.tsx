@@ -282,6 +282,7 @@ export function AddInventory({
                     </span>
                     <input
                       type="date"
+                      min={today}
                       value={date}
                       onChange={(e) => setDate(e.target.value)}
                       className="rounded-lg border border-stone bg-white px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"

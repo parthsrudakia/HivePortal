@@ -48,6 +48,29 @@ function adminClient() {
   });
 }
 
+/**
+ * One ad link, in a form two copies of the same ad share: no tracking
+ * parameters (utm_*, fbclid…), no #fragment, no trailing slash, host in lower
+ * case. Anything that doesn't parse is compared as typed.
+ */
+function adUrlKey(url: string): string {
+  const raw = url.trim();
+  try {
+    const u = new URL(raw);
+    for (const k of [...u.searchParams.keys()]) {
+      if (/^(utm_|fbclid$|gclid$|ref$|referral_|tracking)/i.test(k))
+        u.searchParams.delete(k);
+    }
+    u.hash = "";
+    u.searchParams.sort();
+    const path = u.pathname.replace(/\/+$/, "");
+    const qs = u.searchParams.toString();
+    return `${u.host.toLowerCase()}${path}${qs ? `?${qs}` : ""}`;
+  } catch {
+    return raw.toLowerCase();
+  }
+}
+
 /** A portal user's profile name, as `currentPosterName` (inventory/actions.ts)
  *  snapshots it onto room_ads.posted_by. */
 function profileName(meta: Record<string, unknown> | undefined): string | null {
@@ -127,7 +150,6 @@ function inventoryHref(
 }
 
 export default async function InventoryPage({ searchParams }: PageProps) {
-
   const params = await searchParams;
   const sortKey = isSortKey(params.sort) ? params.sort : DEFAULT_SORT;
   const sortDir = params.dir === "desc" ? "desc" : "asc";
@@ -146,8 +168,16 @@ export default async function InventoryPage({ searchParams }: PageProps) {
     available_from: string | null;
     pending_tenant: boolean;
     properties:
-      | { building_name: string | null; street_address: string; unit_number: string }
-      | { building_name: string | null; street_address: string; unit_number: string }[]
+      | {
+          building_name: string | null;
+          street_address: string;
+          unit_number: string;
+        }
+      | {
+          building_name: string | null;
+          street_address: string;
+          unit_number: string;
+        }[]
       | null;
     tenancies:
       | {
@@ -242,7 +272,9 @@ export default async function InventoryPage({ searchParams }: PageProps) {
     (status === "occupied" && af !== null && af >= today);
 
   const addableRooms: AddableRoom[] = (allRoomsData ?? [])
-    .filter((r) => !r.pending_tenant && !inInventory(r.status, r.available_from))
+    .filter(
+      (r) => !r.pending_tenant && !inInventory(r.status, r.available_from),
+    )
     .map((r) => {
       const pr = one(r.properties);
       const unit = pr ? unitLabel(pr) : "—";
@@ -255,9 +287,9 @@ export default async function InventoryPage({ searchParams }: PageProps) {
         status: r.status,
         tenancyId: active?.id ?? null,
         tenantId: active?.tenant_id ?? null,
-        tenantName: active ? one(active.tenants)?.full_name ?? null : null,
+        tenantName: active ? (one(active.tenants)?.full_name ?? null) : null,
         upcomingTenantName: upcoming
-          ? one(upcoming.tenants)?.full_name ?? null
+          ? (one(upcoming.tenants)?.full_name ?? null)
           : null,
         upcomingStart: upcoming?.start_date ?? null,
       };
@@ -267,8 +299,9 @@ export default async function InventoryPage({ searchParams }: PageProps) {
     );
 
   // Ads-posted tally per person. Each ad's `posted_by` is a snapshot of whoever
-  // saved it (display name, else email), and every ad counts — two ads by the
-  // same person (even on one room) count twice. We count only ads on rooms
+  // saved it (display name, else email). A person's count is their distinct ad
+  // links: one ad attached to several rooms counts once (adUrlKey ignores
+  // tracking parameters, so two copies of a link match). We count only ads on rooms
   // currently in inventory (the same filter the table uses), so ads left behind
   // on a since-filled/unlisted room stop counting once that room drops out of
   // the listing. The list is seeded with everyone on the notification-recipients
@@ -282,16 +315,20 @@ export default async function InventoryPage({ searchParams }: PageProps) {
   // Only rooms currently listed count toward the tally.
   const inventoryRoomIds = new Set(rooms.map((r) => r.id));
 
-  // key (lowercased poster string) -> { display name, count }
-  const adCountByPoster = new Map<string, { name: string; count: number }>();
+  // key (lowercased poster string) -> { display name, distinct ad links }
+  const adCountByPoster = new Map<
+    string,
+    { name: string; urls: Set<string> }
+  >();
   for (const a of allAds) {
     if (!inventoryRoomIds.has(a.room_id)) continue;
     const raw = a.posted_by?.trim();
     if (!raw) continue;
     const key = raw.toLowerCase();
     const cur = adCountByPoster.get(key);
-    if (cur) cur.count += 1;
-    else adCountByPoster.set(key, { name: raw, count: 1 });
+    if (cur) cur.urls.add(adUrlKey(a.url));
+    else
+      adCountByPoster.set(key, { name: raw, urls: new Set([adUrlKey(a.url)]) });
   }
 
   const recipientAdCounts: {
@@ -318,17 +355,27 @@ export default async function InventoryPage({ searchParams }: PageProps) {
         ].filter((k): k is string => !!k),
       ),
     ];
-    let count = 0;
+    const urls = new Set<string>();
     for (const k of keys) {
-      count += adCountByPoster.get(k)?.count ?? 0;
+      for (const u of adCountByPoster.get(k)?.urls ?? []) urls.add(u);
       usedKeys.add(k);
     }
-    recipientAdCounts.push({ id: rec.id, name: label ?? email, count, keys });
+    recipientAdCounts.push({
+      id: rec.id,
+      name: label ?? email,
+      count: urls.size,
+      keys,
+    });
   }
   // Anyone who posted an ad but isn't on the recipients list.
-  for (const [key, { name, count }] of adCountByPoster) {
+  for (const [key, { name, urls }] of adCountByPoster) {
     if (usedKeys.has(key)) continue;
-    recipientAdCounts.push({ id: `poster:${key}`, name, count, keys: [key] });
+    recipientAdCounts.push({
+      id: `poster:${key}`,
+      name,
+      count: urls.size,
+      keys: [key],
+    });
   }
   recipientAdCounts.sort(
     (a, b) => b.count - a.count || a.name.localeCompare(b.name),
@@ -336,7 +383,7 @@ export default async function InventoryPage({ searchParams }: PageProps) {
 
   // When a poster pill is selected, narrow the table to that person's ads.
   const selectedPoster = posterFilter
-    ? recipientAdCounts.find((r) => r.id === posterFilter) ?? null
+    ? (recipientAdCounts.find((r) => r.id === posterFilter) ?? null)
     : null;
   const posterKeys = selectedPoster ? new Set(selectedPoster.keys) : null;
 
@@ -370,8 +417,8 @@ export default async function InventoryPage({ searchParams }: PageProps) {
             </span>
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Rooms you can list right now — available today, and scheduled to open
-            up.
+            Rooms you can list right now — available today, and scheduled to
+            open up.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
@@ -397,7 +444,10 @@ export default async function InventoryPage({ searchParams }: PageProps) {
           Listing action
         </span>
         {ACTION_ORDER.map((a) => (
-          <span key={a} className="inline-flex items-center gap-1.5 text-xs text-ink">
+          <span
+            key={a}
+            className="inline-flex items-center gap-1.5 text-xs text-ink"
+          >
             <span
               className={`h-3 w-3 shrink-0 rounded-sm ring-1 ring-stone/40 ${ACTION_SWATCH[a]}`}
               aria-hidden
@@ -429,11 +479,7 @@ export default async function InventoryPage({ searchParams }: PageProps) {
               return (
                 <li key={r.id}>
                   <Link
-                    href={inventoryHref(
-                      sortKey,
-                      sortDir,
-                      active ? null : r.id,
-                    )}
+                    href={inventoryHref(sortKey, sortDir, active ? null : r.id)}
                     scroll={false}
                     aria-pressed={active}
                     className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs transition ${
@@ -719,10 +765,7 @@ function InventoryRow({
         )}
       </td>
       <td className="px-3 py-2.5 text-center align-middle">
-        <ListingActionSelector
-          roomId={room.id}
-          current={room.listing_action}
-        />
+        <ListingActionSelector roomId={room.id} current={room.listing_action} />
       </td>
       <td className="px-3 py-2.5 text-center align-middle">
         <InlineAdEdit roomId={room.id} ads={room.ads} />

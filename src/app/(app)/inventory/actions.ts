@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getSessionUser } from "@/lib/session";
 import { canDeleteAd, posterName } from "./ad-owner";
 import { one } from "@/lib/relations";
+import { todayISO } from "@/lib/date";
 import type { Database } from "@/lib/supabase/types";
 import { updateRoomsWithNotification } from "@/lib/notifications";
 import {
@@ -311,6 +312,10 @@ export async function setRoomServicesFee(
   return { ok: true };
 }
 
+// Inventory only ever lists a room from today onwards.
+const PAST_DATE_ERROR =
+  "Available from can't be in the past. Pick today or a later date.";
+
 /**
  * Bring a room that isn't currently listed (reserved / maintenance, or
  * occupied without an active tenancy) into the inventory by marking it
@@ -329,6 +334,9 @@ export async function makeRoomAvailable(
   await assertSection("inventory");
   const value =
     availableFrom && availableFrom.trim() ? availableFrom.trim() : null;
+  if (value !== null && !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return { error: "Date must be YYYY-MM-DD." };
+  if (value !== null && value < todayISO()) return { error: PAST_DATE_ERROR };
   const supabase = await createClient();
 
   // A room reserved by an upcoming move-in must not be silently relisted —
@@ -470,6 +478,7 @@ export async function setRoomAvailableFrom(
   const value = date === null || date.trim() === "" ? null : date.trim();
   if (value !== null && !/^\d{4}-\d{2}-\d{2}$/.test(value))
     return { error: "Date must be YYYY-MM-DD." };
+  if (value !== null && value < todayISO()) return { error: PAST_DATE_ERROR };
   const result = await setRoomAvailableFromSynced(supabase, roomId, value, {
     canEditMoveOut: await hasPermission("ledger"),
   });

@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
+import { todayISO } from "@/lib/date";
 import {
   addRoomAd,
   deleteRoomAd,
@@ -389,6 +390,8 @@ export function InlineDateEdit({
     <input
       type="date"
       autoFocus
+      // Today (Eastern) or later only; the server refuses a past date too.
+      min={todayISO()}
       defaultValue={date?.slice(0, 10) ?? ""}
       onBlur={(e) => commit(e.currentTarget.value)}
       onKeyDown={(e) => {
