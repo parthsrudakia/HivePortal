@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { one } from "@/lib/relations";
 import { unitLabel } from "@/lib/unit-label";
 import { todayISO } from "@/lib/date";
+import { getSessionUser } from "@/lib/session";
+import { canDeleteAd } from "./ad-owner";
 import { CopyListing } from "./copy-listing";
 import { ListingActionSelector } from "./listing-action";
 import {
@@ -190,7 +192,7 @@ export default async function InventoryPage({ searchParams }: PageProps) {
     // tally ads-per-poster below.
     supabase
       .from("room_ads")
-      .select("id, room_id, url, posted_by")
+      .select("id, room_id, url, posted_by, posted_by_user_id")
       .order("created_at", { ascending: true }),
     supabase
       .from("rooms")
@@ -214,11 +216,19 @@ export default async function InventoryPage({ searchParams }: PageProps) {
     room_id: string;
     url: string;
     posted_by: string | null;
+    posted_by_user_id: string | null;
   }[];
+  // Each ad is removable only by its poster (master: any); see ad-owner.ts.
+  const viewer = await getSessionUser();
   const adsByRoom = new Map<string, AdRow[]>();
   for (const a of allAds) {
     const list = adsByRoom.get(a.room_id) ?? [];
-    list.push({ id: a.id, url: a.url, posted_by: a.posted_by });
+    list.push({
+      id: a.id,
+      url: a.url,
+      posted_by: a.posted_by,
+      can_delete: canDeleteAd(a, viewer),
+    });
     adsByRoom.set(a.room_id, list);
   }
 

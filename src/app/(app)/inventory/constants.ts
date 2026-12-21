@@ -3,7 +3,13 @@ import type { Database } from "@/lib/supabase/types";
 export type Action = Database["public"]["Enums"]["listing_action"];
 
 /** One ad posted for a room (a row in room_ads). */
-export type AdRow = { id: string; url: string; posted_by: string | null };
+export type AdRow = {
+  id: string;
+  url: string;
+  posted_by: string | null;
+  /** May the signed-in user remove it? Only their own ads (master: any). */
+  can_delete: boolean;
+};
 
 export const ACTION_LABELS: Record<Action, string> = {
   no_action: "No action",

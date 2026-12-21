@@ -5,6 +5,8 @@ import { one } from "@/lib/relations";
 import { unitLabel } from "@/lib/unit-label";
 import { formatDate, todayISO } from "@/lib/date";
 import { UNIT_AMENITIES, BUILDING_AMENITIES } from "@/lib/amenities";
+import { getSessionUser } from "@/lib/session";
+import { canDeleteAd } from "../ad-owner";
 import { CopyListing } from "../copy-listing";
 import { ListingActionSelector } from "../listing-action";
 import {
@@ -93,11 +95,17 @@ export default async function VacancyDetailPage({ params }: PageProps) {
         .returns<Tenancy[]>(),
       supabase
         .from("room_ads")
-        .select("id, url, posted_by")
+        .select("id, url, posted_by, posted_by_user_id")
         .eq("room_id", roomId)
         .order("created_at", { ascending: true }),
     ]);
-  const ads = (adRowsData ?? []) as AdRow[];
+  const viewer = await getSessionUser();
+  const ads: AdRow[] = (adRowsData ?? []).map((a) => ({
+    id: a.id,
+    url: a.url,
+    posted_by: a.posted_by,
+    can_delete: canDeleteAd(a, viewer),
+  }));
 
   if (!room) notFound();
 

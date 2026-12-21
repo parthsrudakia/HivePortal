@@ -127,7 +127,7 @@ Columns: Unit (links to the vacancy page), Neighborhood, Room Type (the room's n
 
 **Sorting** defaults to soonest available first ("available now" sorts before dated rooms); ties break by date, then unit, then room name so rows never swap on refresh.
 
-**Ads posted by** pills count ads on currently-listed rooms per poster and filter the table. Ad links must be http(s) URLs; a room can hold many.
+**Ads posted by** pills count ads on currently-listed rooms per poster and filter the table. Ad links must be http(s) URLs; a room can hold many. An ad can be removed only by the person who posted it (the × beside it shows on your own ads only); the master account can remove any. Ads are still cleared automatically when the room is filled or starts a new vacancy.
 
 ### Listing actions
 | Action | Meaning |

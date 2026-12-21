@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useTransition } from "react";
+import { toast } from "sonner";
 import { setRoomAd, deleteRoomAd, type AdFormState } from "../actions";
 import type { AdRow } from "../constants";
 
@@ -40,17 +41,21 @@ export function AdEdit({ roomId, ads }: { roomId: string; ads: AdRow[] }) {
               <span className="min-w-0 flex-1 truncate text-muted">
                 {ad.posted_by?.trim() || "—"}
               </span>
-              <button
-                type="button"
-                onClick={() =>
-                  startRemove(async () => {
-                    await deleteRoomAd(ad.id, roomId);
-                  })
-                }
-                className="rounded-full px-2 py-0.5 text-xs uppercase tracking-wide text-muted hover:bg-warm hover:text-red-700"
-              >
-                Remove
-              </button>
+              {/* Only the poster (or the master account) can remove an ad. */}
+              {ad.can_delete && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    startRemove(async () => {
+                      const res = await deleteRoomAd(ad.id, roomId);
+                      if ("error" in res) toast.error(res.error);
+                    })
+                  }
+                  className="rounded-full px-2 py-0.5 text-xs uppercase tracking-wide text-muted hover:bg-warm hover:text-red-700"
+                >
+                  Remove
+                </button>
+              )}
             </li>
           ))}
         </ul>

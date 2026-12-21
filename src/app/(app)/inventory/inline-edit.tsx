@@ -241,15 +241,18 @@ export function InlineAdEdit({
             {ad.posted_by?.trim() ||
               (ads.length === 1 ? "Open" : `Ad ${i + 1}`)}
           </a>
-          <button
-            type="button"
-            onClick={() => remove(ad.id)}
-            aria-label="Remove ad"
-            title="Remove ad"
-            className="rounded-full px-1 text-xs leading-none text-muted hover:bg-warm hover:text-red-700"
-          >
-            ×
-          </button>
+          {/* Only the poster (or the master account) can remove an ad. */}
+          {ad.can_delete && (
+            <button
+              type="button"
+              onClick={() => remove(ad.id)}
+              aria-label="Remove ad"
+              title="Remove ad"
+              className="rounded-full px-1 text-xs leading-none text-muted hover:bg-warm hover:text-red-700"
+            >
+              ×
+            </button>
+          )}
         </span>
       ))}
 

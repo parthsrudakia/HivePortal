@@ -2010,6 +2010,7 @@ export type Database = {
           created_at: string
           id: string
           posted_by: string | null
+          posted_by_user_id: string | null
           room_id: string
           url: string
         }
@@ -2018,6 +2019,7 @@ export type Database = {
           created_at?: string
           id?: string
           posted_by?: string | null
+          posted_by_user_id?: string | null
           room_id: string
           url: string
         }
@@ -2025,6 +2027,7 @@ export type Database = {
           created_at?: string
           id?: string
           posted_by?: string | null
+          posted_by_user_id?: string | null
           room_id?: string
           url?: string
         }

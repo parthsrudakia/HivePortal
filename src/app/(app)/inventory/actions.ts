@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSessionUser } from "@/lib/session";
+import { canDeleteAd, posterName } from "./ad-owner";
 import { one } from "@/lib/relations";
 import type { Database } from "@/lib/supabase/types";
 import { updateRoomsWithNotification } from "@/lib/notifications";
@@ -57,17 +58,6 @@ export type AdFormState = { error?: string } | undefined;
 // A room can carry several ads, each posted by a different person. Every ad is
 // its own room_ads row, snapshotting who saved it (display name, else email), so
 // the inventory poster tally counts each ad independently.
-async function currentPosterName(): Promise<string | null> {
-  const user = await getSessionUser();
-  const meta = user?.user_metadata ?? {};
-  const name =
-    typeof meta.display_name === "string" && meta.display_name.trim()
-      ? meta.display_name.trim()
-      : typeof meta.full_name === "string" && meta.full_name.trim()
-        ? meta.full_name.trim()
-        : null;
-  return name ?? user?.email ?? null;
-}
 
 /** Add an ad URL to a room (form version — used on the room detail page). */
 export async function setRoomAd(
@@ -93,11 +83,14 @@ export async function addRoomAd(
     return { error: "That doesn't look like a URL (must start with http:// or https://)." };
 
   const supabase = await createClient();
-  const posted_by = await currentPosterName();
+  const user = await getSessionUser();
 
-  const { error } = await supabase
-    .from("room_ads")
-    .insert({ room_id: roomId, url: ad_url, posted_by });
+  const { error } = await supabase.from("room_ads").insert({
+    room_id: roomId,
+    url: ad_url,
+    posted_by: posterName(user),
+    posted_by_user_id: user?.id ?? null,
+  });
 
   if (error) return { error: error.message };
 
@@ -107,13 +100,27 @@ export async function addRoomAd(
   return undefined;
 }
 
-/** Remove a single ad from a room. */
+/** Remove a single ad from a room: only the person who posted it can (the
+ *  master account can remove any). */
 export async function deleteRoomAd(
   adId: string,
   roomId: string,
 ): Promise<{ ok: true } | { error: string }> {
   await assertSection("inventory");
   const supabase = await createClient();
+  const user = await getSessionUser();
+  const { data: ad, error: readErr } = await supabase
+    .from("room_ads")
+    .select("posted_by, posted_by_user_id")
+    .eq("id", adId)
+    .maybeSingle();
+  if (readErr) return { error: readErr.message };
+  if (!ad) return { ok: true }; // already gone
+  if (!canDeleteAd(ad, user)) {
+    return {
+      error: `Only ${ad.posted_by?.trim() || "the person who posted it"} can remove this ad.`,
+    };
+  }
   const { error } = await supabase
     .from("room_ads")
     .delete()
