@@ -9,6 +9,7 @@
 import { todayISO } from "@/lib/date";
 import {
   diffInventory,
+  roomTitle,
   formatInventoryList,
   formatOpenActions,
   escapeHtml,
@@ -20,6 +21,9 @@ import { nextRun } from "./schedule";
 import {
   allMembers,
   formatChangeNotice,
+  roomsByPoster,
+  type PosterRooms,
+  type TaskRoom,
   processAdNags,
   confirmCallout,
   recordTask,
@@ -145,19 +149,30 @@ export async function processInventoryChanges(db: BotDb): Promise<ChangeResult> 
     // untagged and the follow-ups fall back to the whole reminder list.
     let asked: Member[] | null = null;
     let others: string[] = [];
+    // Which rooms changed, per poster. What changed on each stays in the portal.
+    const changedRooms = [
+      ...adDiff.added,
+      ...adDiff.changed.map((c) => c.room),
+      ...adDiff.removed,
+    ].map((r) => ({ title: roomTitle(r), posters: adPosters.get(r.id) ?? [] }));
+    let byPoster: PosterRooms[] = [
+      { member: null, name: null, rooms: changedRooms.map((r) => r.title) },
+    ];
+    let taskRooms: TaskRoom[] | null = null;
     try {
+      const members = await allMembers(db);
       ({ asked, others } = resolvePosters(
         [...adPosters.values()].flat(),
-        await allMembers(db),
+        members,
         adminIds(),
       ));
+      ({ byPoster, taskRooms } = roomsByPoster(changedRooms, members, adminIds()));
     } catch (e) {
       console.error("Listings bot roster read failed:", e);
     }
-    // The post only says that something changed; details are in the portal.
     const messageIds = await botPost(
       state.group_chat_id,
-      formatChangeNotice(asked ?? [], others),
+      formatChangeNotice(asked ?? [], others, byPoster),
     );
     if (!messageIds) {
       // Keep the old snapshot so the same diff is retried, but back off.
@@ -173,6 +188,7 @@ export async function processInventoryChanges(db: BotDb): Promise<ChangeResult> 
     try {
       await recordTask(db, state.group_chat_id, taskLines(adDiff), messageIds, {
         assigneeIds: asked ? asked.map((m) => m.id) : null,
+        rooms: taskRooms,
       });
     } catch (e) {
       console.error("Listings bot task record failed:", e);

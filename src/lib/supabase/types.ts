@@ -1241,6 +1241,7 @@ export type Database = {
           last_reminded_at: string | null
           lines: string[]
           reminder_id: number | null
+          rooms: Json | null
         }
         ComputedFields: never
         Insert: {
@@ -1253,6 +1254,7 @@ export type Database = {
           last_reminded_at?: string | null
           lines: string[]
           reminder_id?: number | null
+          rooms?: Json | null
         }
         Update: {
           assignee_ids?: number[] | null
@@ -1264,6 +1266,7 @@ export type Database = {
           last_reminded_at?: string | null
           lines?: string[]
           reminder_id?: number | null
+          rooms?: Json | null
         }
         Relationships: [
           {

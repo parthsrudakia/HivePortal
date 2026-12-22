@@ -165,13 +165,89 @@ export function resolvePosters(
   return { asked: [...asked.values()], others: [...others.values()] };
 }
 
+/** The rooms that changed for one ad poster. */
+export type PosterRooms = {
+  /** The reminder-list member tagged for them; null when nobody can be. */
+  member: Member | null;
+  /** The portal name on the ads when nobody is tagged; null = not attributed. */
+  name: string | null;
+  rooms: string[];
+};
+
+/** A changed room with the reminder-list members whose ads are on it (kept on the task). */
+export type TaskRoom = { title: string; member_ids: number[] };
+
 /**
- * The group post for an inventory change. Deliberately says only THAT the
- * inventory changed — the details live in the portal — and tags the people
- * whose ads are affected. Posters who can't be tagged (`others`) are named.
+ * Which rooms changed for whom: each affected room goes under every poster
+ * with an ad on it, resolved exactly as `resolvePosters` does (tagged when
+ * linked to someone on the reminder list, otherwise named).
  */
-export function formatChangeNotice(members: Member[], others: string[] = []): string {
+export function roomsByPoster(
+  rooms: { title: string; posters: (string | null)[] }[],
+  members: Member[],
+  admins: Set<number>,
+): { byPoster: PosterRooms[]; taskRooms: TaskRoom[] } {
+  const tagged = new Map<number, PosterRooms>();
+  const named = new Map<string, PosterRooms>();
+  const taskRooms: TaskRoom[] = [];
+  for (const room of rooms) {
+    const { asked, others } = resolvePosters(room.posters, members, admins);
+    for (const m of asked) {
+      const cur = tagged.get(m.id) ?? { member: m, name: null, rooms: [] };
+      cur.rooms.push(room.title);
+      tagged.set(m.id, cur);
+    }
+    for (const name of others) {
+      const cur = named.get(name) ?? { member: null, name, rooms: [] };
+      cur.rooms.push(room.title);
+      named.set(name, cur);
+    }
+    taskRooms.push({ title: room.title, member_ids: asked.map((m) => m.id) });
+  }
+  return { byPoster: [...tagged.values(), ...named.values()], taskRooms };
+}
+
+/** Rooms listed per person before the rest is counted. */
+const MAX_ROOMS_LISTED = 15;
+
+function roomList(titles: string[]): string {
+  const unique = [...new Set(titles)];
+  const shown = unique.slice(0, MAX_ROOMS_LISTED).map(escapeHtml).join(", ");
+  const more = unique.length - MAX_ROOMS_LISTED;
+  return more > 0 ? `${shown}, and ${more} more` : shown;
+}
+
+/** "• @gian: Room A, Room B" lines, one per poster. */
+function posterRoomLines(byPoster: PosterRooms[]): string {
+  return byPoster
+    .filter((p) => p.rooms.length > 0)
+    .map((p) => {
+      const who = p.member ? mention(p.member) : p.name ? escapeHtml(p.name) : null;
+      return who ? `• ${who}: ${roomList(p.rooms)}` : `• ${roomList(p.rooms)}`;
+    })
+    .join("\n");
+}
+
+/**
+ * The group post for an inventory change. Says THAT the inventory changed
+ * and, per ad poster, WHICH rooms changed (`byPoster`); what changed on each
+ * room stays in the portal. Tags the people whose ads are affected. Posters
+ * who can't be tagged (`others`) are named.
+ */
+export function formatChangeNotice(
+  members: Member[],
+  others: string[] = [],
+  byPoster: PosterRooms[] = [],
+): string {
   const head = `📋 <b>Inventory updated</b>\n${portalLine()}\n\n`;
+  const roomLines = posterRoomLines(byPoster);
+  if (roomLines) {
+    // Everyone affected, tagged or not, is already in the room list.
+    const rooms = `<b>Rooms that changed</b>\n${roomLines}`;
+    return members.length === 0 && others.length > 0
+      ? head + rooms
+      : `${head}${rooms}\n\n${confirmCallout(members, "once your ads are updated")}`;
+  }
   const named = `ads posted by ${others.map(escapeHtml).join(", ")}.`;
   if (members.length === 0 && others.length > 0) return `${head}Affected: ${named}`;
   return (
@@ -197,6 +273,8 @@ export type OpenTask = {
   lines: string[];
   created_at: string;
   pending: Member[];
+  /** Inventory changes: the rooms covered and whose ads are on them. */
+  rooms?: TaskRoom[] | null;
 };
 
 const MAX_REMINDER_LINE = 120;
@@ -233,8 +311,25 @@ export function formatNag(tasks: OpenTask[]): string {
   }
   const body =
     what.length === 1 ? what[0] : what.map((w) => `• ${w}`).join("\n");
+
+  // Which rooms each person still has to update, from the open changes
+  // they haven't confirmed.
+  const owed = new Map<number, PosterRooms>();
+  for (const t of tasks) {
+    if (t.kind !== "inventory") continue;
+    for (const room of t.rooms ?? []) {
+      for (const m of t.pending) {
+        if (!room.member_ids.some((id) => Number(id) === Number(m.id))) continue;
+        const cur = owed.get(m.id) ?? { member: m, name: null, rooms: [] };
+        cur.rooms.push(room.title);
+        owed.set(m.id, cur);
+      }
+    }
+  }
+  const roomLines = posterRoomLines([...owed.values()]);
   return (
     `🔔 <b>Reminder</b>\n${body}\n\n` +
+    (roomLines ? `<b>Rooms still to update</b>\n${roomLines}\n\n` : "") +
     confirmCallout([...everyone.values()])
   );
 }
@@ -444,6 +539,8 @@ export async function recordTask(
     reminderId?: number;
     /** Member ids the task waits on; null/omitted = the whole reminder list. */
     assigneeIds?: number[] | null;
+    /** Inventory changes: the rooms covered and whose ads are on them. */
+    rooms?: TaskRoom[] | null;
   } = {},
 ): Promise<void> {
   const now = new Date();
@@ -463,6 +560,7 @@ export async function recordTask(
       kind,
       reminder_id: opts.reminderId ?? null,
       assignee_ids: opts.assigneeIds ?? null,
+      rooms: opts.rooms ?? null,
       created_at: now.toISOString(),
     })
     .select("id")
@@ -641,7 +739,7 @@ export async function recordReaction(
 export async function openTasks(db: BotDb, chatId: number): Promise<OpenTask[]> {
   const { data: tasks, error } = await db
     .from("listing_bot_tasks")
-    .select("id, kind, lines, created_at, assignee_ids")
+    .select("id, kind, lines, created_at, assignee_ids, rooms")
     .eq("chat_id", chatId)
     .is("done_at", null)
     .order("created_at", { ascending: true })
@@ -652,6 +750,7 @@ export async function openTasks(db: BotDb, chatId: number): Promise<OpenTask[]> 
         lines: string[];
         created_at: string;
         assignee_ids: number[] | null;
+        rooms: TaskRoom[] | null;
       }[]
     >();
   if (error) throw new Error(`tasks read failed: ${error.message}`);

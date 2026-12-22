@@ -7,6 +7,7 @@ import {
   mention,
   pendingFor,
   resolvePosters,
+  roomsByPoster,
   type Member,
 } from "./acks";
 
@@ -226,4 +227,61 @@ describe("isConfirmation", () => {
     "/help",
     "",
   ])("ignores %j", (t) => expect(isConfirmation(t)).toBe(false));
+});
+
+describe("which rooms changed, per poster", () => {
+  const gianV = member({ id: 1, user_id: 100, username: "gian", poster_names: ["Gian V"] });
+  const graceC = member({ id: 2, user_id: 200, first_name: "Grace", poster_names: ["Mary Grace Consuelo"] });
+  const rooms = [
+    { title: "Singh Tower 606 · Room 2", posters: ["Gian V", "Mary Grace Consuelo"] },
+    { title: "MetroVue 707 · Room 1", posters: ["Gian V", "Gian V"] },
+    { title: "Gateway 3C · Room 3", posters: ["Parth"] },
+  ];
+
+  it("puts each room under everyone with an ad on it", () => {
+    const { byPoster, taskRooms } = roomsByPoster(rooms, [gianV, graceC], new Set());
+    expect(byPoster).toEqual([
+      { member: gianV, name: null, rooms: ["Singh Tower 606 · Room 2", "MetroVue 707 · Room 1"] },
+      { member: graceC, name: null, rooms: ["Singh Tower 606 · Room 2"] },
+      { member: null, name: "Parth", rooms: ["Gateway 3C · Room 3"] },
+    ]);
+    expect(taskRooms).toEqual([
+      { title: "Singh Tower 606 · Room 2", member_ids: [1, 2] },
+      { title: "MetroVue 707 · Room 1", member_ids: [1] },
+      { title: "Gateway 3C · Room 3", member_ids: [] },
+    ]);
+  });
+
+  it("lists them in the group post, tagged people first", () => {
+    delete process.env.NEXT_PUBLIC_SITE_URL;
+    const { byPoster } = roomsByPoster(rooms, [gianV, graceC], new Set());
+    expect(formatChangeNotice([gianV, graceC], ["Parth"], byPoster)).toBe(
+      "📋 <b>Inventory updated</b>\nCheck the portal for what changed and update your ads to match.\n\n" +
+        "<b>Rooms that changed</b>\n" +
+        "• @gian: Singh Tower 606 · Room 2, MetroVue 707 · Room 1\n" +
+        '• <a href="tg://user?id=200">Grace</a>: Singh Tower 606 · Room 2\n' +
+        "• Parth: Gateway 3C · Room 3\n\n" +
+        '👉 @gian <a href="tg://user?id=200">Grace</a> — react or reply “done” once your ads are updated.',
+    );
+  });
+
+  it("lists rooms without names when the roster could not be read", () => {
+    delete process.env.NEXT_PUBLIC_SITE_URL;
+    const text = formatChangeNotice([], [], [{ member: null, name: null, rooms: ["A <1>", "B"] }]);
+    expect(text).toContain("<b>Rooms that changed</b>\n• A &lt;1&gt;, B\n\n👉 React or reply");
+  });
+
+  it("repeats in the follow-up only the rooms of people who have not confirmed", () => {
+    delete process.env.NEXT_PUBLIC_SITE_URL;
+    const { taskRooms } = roomsByPoster(rooms, [gianV, graceC], new Set());
+    const text = formatNag([
+      { id: 1, kind: "inventory", lines: [], created_at: "", pending: [graceC], rooms: taskRooms },
+    ]);
+    expect(text).toBe(
+      "🔔 <b>Reminder</b>\nAn inventory change still needs your ads updated. " +
+        "Check the portal for what changed and update your ads to match.\n\n" +
+        '<b>Rooms still to update</b>\n• <a href="tg://user?id=200">Grace</a>: Singh Tower 606 · Room 2\n\n' +
+        '👉 <a href="tg://user?id=200">Grace</a> — react or reply “done” once done.',
+    );
+  });
 });
