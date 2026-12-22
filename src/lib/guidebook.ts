@@ -131,6 +131,8 @@ The **Available** date set on Inventory (in the table or when adding a room) can
 
 **Ads posted by** pills count each poster's distinct ad links on currently-listed rooms (one ad attached to several rooms counts once) and filter the table. Ad links must be http(s) URLs; a room can hold many. An ad can be removed only by the person who posted it (the × beside it shows on your own ads only); the master account can remove any. Ads are still cleared automatically when the room is filled or starts a new vacancy.
 
+**Ad link check.** Only ads on rooms that are in Inventory are checked. One hour after an ad link is saved, the portal opens it and checks that it lands on a live SpareRoom ad (a link ending in the ad's number, like spareroom.com/rooms-for-rent/…/103297971). If it goes anywhere else, or SpareRoom no longer shows the ad, the link is flagged: a red **!** shows beside the ad for everyone and beside the poster's name in **Ads posted by**, and the poster gets a pop-up on Inventory listing what to fix. To fix it, remove the link and add the correct one (the new link is checked an hour later). If SpareRoom itself can't be reached, the check is tried again later and nobody is flagged for that.
+
 ### Listing actions
 | Action | Meaning |
 |---|---|

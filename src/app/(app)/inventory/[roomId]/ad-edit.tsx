@@ -40,6 +40,17 @@ export function AdEdit({ roomId, ads }: { roomId: string; ads: AdRow[] }) {
               </a>
               <span className="min-w-0 flex-1 truncate text-muted">
                 {ad.posted_by?.trim() || "—"}
+                {ad.problem && (
+                  <span className="ml-2 text-red-700">
+                    <span
+                      className="mr-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-[10px] font-bold leading-none text-white"
+                      aria-hidden
+                    >
+                      !
+                    </span>
+                    {ad.problem}
+                  </span>
+                )}
               </span>
               {/* Only the poster (or the master account) can remove an ad. */}
               {ad.can_delete && (

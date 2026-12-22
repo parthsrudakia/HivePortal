@@ -2007,6 +2007,11 @@ export type Database = {
       }
       room_ads: {
         Row: {
+          check_attempts: number
+          check_due_at: string
+          check_problem: string | null
+          check_status: string | null
+          checked_at: string | null
           created_at: string
           id: string
           posted_by: string | null
@@ -2016,6 +2021,11 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          check_attempts?: number
+          check_due_at?: string
+          check_problem?: string | null
+          check_status?: string | null
+          checked_at?: string | null
           created_at?: string
           id?: string
           posted_by?: string | null
@@ -2024,6 +2034,11 @@ export type Database = {
           url: string
         }
         Update: {
+          check_attempts?: number
+          check_due_at?: string
+          check_problem?: string | null
+          check_status?: string | null
+          checked_at?: string | null
           created_at?: string
           id?: string
           posted_by?: string | null

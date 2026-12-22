@@ -9,6 +9,8 @@ export type AdRow = {
   posted_by: string | null;
   /** May the signed-in user remove it? Only their own ads (master: any). */
   can_delete: boolean;
+  /** Why the link check failed (src/lib/ad-check.ts); null when fine or not checked yet. */
+  problem: string | null;
 };
 
 export const ACTION_LABELS: Record<Action, string> = {

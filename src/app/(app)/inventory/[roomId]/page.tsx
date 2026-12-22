@@ -95,7 +95,9 @@ export default async function VacancyDetailPage({ params }: PageProps) {
         .returns<Tenancy[]>(),
       supabase
         .from("room_ads")
-        .select("id, url, posted_by, posted_by_user_id")
+        .select(
+          "id, url, posted_by, posted_by_user_id, check_status, check_problem",
+        )
         .eq("room_id", roomId)
         .order("created_at", { ascending: true }),
     ]);
@@ -105,6 +107,11 @@ export default async function VacancyDetailPage({ params }: PageProps) {
     url: a.url,
     posted_by: a.posted_by,
     can_delete: canDeleteAd(a, viewer),
+    problem:
+      a.check_status === "bad"
+        ? a.check_problem?.trim() ||
+          "This link doesn't open a live SpareRoom ad."
+        : null,
   }));
 
   if (!room) notFound();

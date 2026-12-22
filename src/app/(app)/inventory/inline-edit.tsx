@@ -228,6 +228,16 @@ export function InlineAdEdit({
     >
       {ads.map((ad, i) => (
         <span key={ad.id} className="flex items-center gap-0.5 whitespace-nowrap">
+          {/* Failed the link check: shown to everyone. */}
+          {ad.problem && (
+            <span
+              title={`${ad.problem} ${ad.posted_by?.trim() || "The poster"} needs to fix this link.`}
+              aria-label={`Ad link needs fixing: ${ad.problem}`}
+              className="inline-flex h-4 w-4 shrink-0 cursor-help items-center justify-center rounded-full bg-red-600 text-[10px] font-bold leading-none text-white"
+            >
+              !
+            </span>
+          )}
           <a
             href={ad.url}
             target="_blank"

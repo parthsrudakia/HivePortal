@@ -5,7 +5,8 @@ import { one } from "@/lib/relations";
 import { unitLabel } from "@/lib/unit-label";
 import { todayISO } from "@/lib/date";
 import { getSessionUser } from "@/lib/session";
-import { canDeleteAd } from "./ad-owner";
+import { canDeleteAd, isOwnAd } from "./ad-owner";
+import { AdProblemsPopup, type AdProblem } from "./ad-problems-popup";
 import { CopyListing } from "./copy-listing";
 import { ListingActionSelector } from "./listing-action";
 import {
@@ -69,6 +70,17 @@ function adUrlKey(url: string): string {
   } catch {
     return raw.toLowerCase();
   }
+}
+
+/** Why an ad failed the link check (src/lib/ad-check.ts), or null. */
+function adProblem(a: {
+  check_status: string | null;
+  check_problem: string | null;
+}): string | null {
+  if (a.check_status !== "bad") return null;
+  return (
+    a.check_problem?.trim() || "This link doesn't open a live SpareRoom ad."
+  );
 }
 
 /** A portal user's profile name, as `currentPosterName` (inventory/actions.ts)
@@ -222,7 +234,9 @@ export default async function InventoryPage({ searchParams }: PageProps) {
     // tally ads-per-poster below.
     supabase
       .from("room_ads")
-      .select("id, room_id, url, posted_by, posted_by_user_id")
+      .select(
+        "id, room_id, url, posted_by, posted_by_user_id, check_status, check_problem",
+      )
       .order("created_at", { ascending: true }),
     supabase
       .from("rooms")
@@ -247,6 +261,8 @@ export default async function InventoryPage({ searchParams }: PageProps) {
     url: string;
     posted_by: string | null;
     posted_by_user_id: string | null;
+    check_status: string | null;
+    check_problem: string | null;
   }[];
   // Each ad is removable only by its poster (master: any); see ad-owner.ts.
   const viewer = await getSessionUser();
@@ -258,6 +274,7 @@ export default async function InventoryPage({ searchParams }: PageProps) {
       url: a.url,
       posted_by: a.posted_by,
       can_delete: canDeleteAd(a, viewer),
+      problem: adProblem(a),
     });
     adsByRoom.set(a.room_id, list);
   }
@@ -315,26 +332,51 @@ export default async function InventoryPage({ searchParams }: PageProps) {
   // Only rooms currently listed count toward the tally.
   const inventoryRoomIds = new Set(rooms.map((r) => r.id));
 
-  // key (lowercased poster string) -> { display name, distinct ad links }
+  // key (lowercased poster string) -> { display name, distinct ad links,
+  // distinct links that failed the link check }
   const adCountByPoster = new Map<
     string,
-    { name: string; urls: Set<string> }
+    { name: string; urls: Set<string>; bad: Set<string> }
   >();
+  // The signed-in user's own flagged ads on listed rooms, for their pop-up.
+  const myAdProblems: AdProblem[] = [];
+  const roomLabelById = new Map(
+    rooms.map((r) => {
+      const pr = one(r.properties);
+      const unit = pr ? unitLabel(pr) : "—";
+      return [r.id, r.room_number ? `${unit} · Room ${r.room_number}` : unit];
+    }),
+  );
   for (const a of allAds) {
     if (!inventoryRoomIds.has(a.room_id)) continue;
+    const problem = adProblem(a);
+    if (problem && isOwnAd(a, viewer)) {
+      myAdProblems.push({
+        id: a.id,
+        roomId: a.room_id,
+        room: roomLabelById.get(a.room_id) ?? "Room",
+        url: a.url,
+        problem,
+      });
+    }
     const raw = a.posted_by?.trim();
     if (!raw) continue;
     const key = raw.toLowerCase();
-    const cur = adCountByPoster.get(key);
-    if (cur) cur.urls.add(adUrlKey(a.url));
-    else
-      adCountByPoster.set(key, { name: raw, urls: new Set([adUrlKey(a.url)]) });
+    let cur = adCountByPoster.get(key);
+    if (!cur) {
+      cur = { name: raw, urls: new Set(), bad: new Set() };
+      adCountByPoster.set(key, cur);
+    }
+    cur.urls.add(adUrlKey(a.url));
+    if (problem) cur.bad.add(adUrlKey(a.url));
   }
 
   const recipientAdCounts: {
     id: string;
     name: string;
     count: number;
+    /** Of those links, how many failed the link check. */
+    bad: number;
     keys: string[];
   }[] = [];
   const usedKeys = new Set<string>();
@@ -356,24 +398,28 @@ export default async function InventoryPage({ searchParams }: PageProps) {
       ),
     ];
     const urls = new Set<string>();
+    const bad = new Set<string>();
     for (const k of keys) {
       for (const u of adCountByPoster.get(k)?.urls ?? []) urls.add(u);
+      for (const u of adCountByPoster.get(k)?.bad ?? []) bad.add(u);
       usedKeys.add(k);
     }
     recipientAdCounts.push({
       id: rec.id,
       name: label ?? email,
       count: urls.size,
+      bad: bad.size,
       keys,
     });
   }
   // Anyone who posted an ad but isn't on the recipients list.
-  for (const [key, { name, urls }] of adCountByPoster) {
+  for (const [key, { name, urls, bad }] of adCountByPoster) {
     if (usedKeys.has(key)) continue;
     recipientAdCounts.push({
       id: `poster:${key}`,
       name,
       count: urls.size,
+      bad: bad.size,
       keys: [key],
     });
   }
@@ -408,6 +454,7 @@ export default async function InventoryPage({ searchParams }: PageProps) {
 
   return (
     <div className="mx-auto w-full max-w-7xl">
+      <AdProblemsPopup problems={myAdProblems} />
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-stone/60 pb-4">
         <div>
           <h1 className="flex items-baseline gap-3 text-3xl tracking-tight text-ink">
@@ -489,6 +536,15 @@ export default async function InventoryPage({ searchParams }: PageProps) {
                     }`}
                   >
                     <span className="font-medium">{r.name}</span>
+                    {r.bad > 0 && (
+                      <span
+                        title={`${r.bad} ad ${r.bad === 1 ? "link doesn't" : "links don't"} open a live SpareRoom ad`}
+                        aria-label={`${r.bad} ad ${r.bad === 1 ? "link needs" : "links need"} fixing`}
+                        className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-bold text-white"
+                      >
+                        !{r.bad > 1 ? ` ${r.bad}` : ""}
+                      </span>
+                    )}
                     <span className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-accent px-1.5 text-xs font-semibold text-amber-950">
                       {r.count}
                     </span>
