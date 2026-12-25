@@ -101,6 +101,12 @@ export function ChargeForm({
           />
         </label>
       </div>
+      {kind === "late_fee" && (
+        <p className="mt-3 text-sm text-muted">
+          The tenant is emailed and texted about the late fee 5 minutes after you
+          add it. Delete it within those 5 minutes and nothing is sent.
+        </p>
+      )}
       {state?.error && <p className="mt-3 text-sm text-red-700">{state.error}</p>}
       <div className="mt-4 flex items-center gap-3">
         <button

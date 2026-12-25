@@ -13,7 +13,8 @@
  * row (kind 'late_fee') marks the month done so it never runs twice. A
  * tenancy that already carries a late-fee charge that month — manual or
  * automatic — is skipped, so operators hand-charging first never causes a
- * double fee.
+ * double fee. Each tenant charged is emailed and texted about the fee
+ * (charge-notices.ts).
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -22,6 +23,7 @@ import { computeLedger } from "@/lib/rent";
 import { fetchLedgerSidecars, fetchTenantLedgers, tenantLedger } from "@/lib/rent-data";
 import { one } from "@/lib/relations";
 import { todayISO } from "@/lib/date";
+import { scheduleChargeNotice } from "@/lib/charge-notices";
 
 /** First month the automatic fee applies ("from August on"). */
 const START_PERIOD = "2026-08";
@@ -48,6 +50,8 @@ export type LateFeeResult = {
   skippedExistingFee?: number;
   skippedUtilityOnly?: number;
   tenants?: string[];
+  /** Fees charged whose tenant email/text could not be queued. */
+  noticesNotScheduled?: number;
   error?: string;
 };
 
@@ -178,6 +182,7 @@ export async function applyMonthlyLateFees(
   let skippedUtilityOnly = 0;
   const tenants: string[] = [];
   const failures: string[] = [];
+  let noticeFailures = 0;
 
   for (const row of tenancies ?? []) {
     // Same eligibility as balance reminders: currently living tenants whose
@@ -237,14 +242,18 @@ export async function applyMonthlyLateFees(
     }
 
     const name = one(row.tenants)?.full_name ?? row.id;
-    const { error: insErr } = await supabase.from("tenancy_charges").insert({
-      tenancy_id: row.id,
-      kind: "late_fee",
-      amount: LATE_FEE_AMOUNT,
-      charged_on: today,
-      dedupe_key: `late_fee:${period}`,
-      note: `Auto — balance unpaid after ${period}-0${GRACE_DAY}`,
-    });
+    const { data: inserted, error: insErr } = await supabase
+      .from("tenancy_charges")
+      .insert({
+        tenancy_id: row.id,
+        kind: "late_fee",
+        amount: LATE_FEE_AMOUNT,
+        charged_on: today,
+        dedupe_key: `late_fee:${period}`,
+        note: `Auto — balance unpaid after ${period}-0${GRACE_DAY}`,
+      })
+      .select("id")
+      .single();
     if (insErr) {
       if (insErr.code === "23505") {
         skippedExistingFee++;
@@ -256,6 +265,16 @@ export async function applyMonthlyLateFees(
     }
     chargedCount++;
     tenants.push(name);
+
+    // Email and text the tenant about the fee: due at once, sent by the
+    // charge-notice flush later in this same cron run. Best-effort: the fee
+    // is on the ledger either way.
+    try {
+      await scheduleChargeNotice(inserted.id, 0, supabase);
+    } catch (e) {
+      console.error("[late-fees] notice schedule failed:", e, name);
+      noticeFailures++;
+    }
   }
 
   // Finalize the marker only if every insert succeeded. On failure, release
@@ -282,6 +301,7 @@ export async function applyMonthlyLateFees(
     skippedExistingFee,
     skippedUtilityOnly,
     tenants,
+    ...(noticeFailures > 0 ? { noticesNotScheduled: noticeFailures } : {}),
     ...(failures.length > 0
       ? { error: `${failures.length} charge(s) failed; will retry tomorrow` }
       : {}),

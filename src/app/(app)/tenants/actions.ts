@@ -15,7 +15,12 @@ import {
   sendBalanceReminderGmail,
   balanceReminderText,
 } from "@/lib/email";
-import { scheduleChargeNotice } from "@/lib/charge-notices";
+import {
+  lateFeesToAnnounceRemoved,
+  scheduleChargeNotice,
+  sendLateFeeRemovedNotices,
+  type RemovedLateFee,
+} from "@/lib/charge-notices";
 import { sendBalanceText } from "@/lib/sms";
 import { todayISO, addDaysISO, proratedMonthRemainder } from "@/lib/date";
 import { computeLedger, LEDGER_PAYMENT_CUTOFF } from "@/lib/rent";
@@ -1453,11 +1458,12 @@ export async function addCharge(
   // Tell the tenant — 5 minutes from now, so a mistake can still be deleted
   // (which cancels the email). Best-effort: a failed schedule must never undo
   // or block the charge, which is already on the ledger.
-  if (kind === "other" && note) {
+  // An Other charge is emailed; a late fee is emailed and texted.
+  if ((kind === "other" && note) || kind === "late_fee") {
     try {
       await scheduleChargeNotice(inserted.id);
     } catch (e) {
-      console.error("[addCharge] other-charge notice schedule failed", e);
+      console.error("[addCharge] charge notice schedule failed", e);
     }
   }
 
@@ -1503,7 +1509,33 @@ export async function deleteCharge(formData: FormData) {
     (tenant_id !== "" && !isValid(zUuid, tenant_id))
   )
     return;
-  await supabase.from("tenancy_charges").delete().in("id", ids);
+  // Late fees the tenant already heard about: they are told it was removed.
+  // Read before the delete (the rows are gone after); best-effort, so a
+  // failed read never blocks the delete.
+  let removedFees: RemovedLateFee[] = [];
+  try {
+    removedFees = await lateFeesToAnnounceRemoved(ids);
+  } catch (e) {
+    console.error("[deleteCharge] late-fee lookup failed", e);
+  }
+
+  const { data: deleted, error } = await supabase
+    .from("tenancy_charges")
+    .delete()
+    .in("id", ids)
+    .select("id");
+  if (error) {
+    console.error("[deleteCharge] delete failed", error.message);
+    return;
+  }
+
+  const gone = new Set((deleted ?? []).map((d) => d.id));
+  const toAnnounce = removedFees.filter((f) => gone.has(f.id));
+  if (toAnnounce.length > 0) {
+    const { errors } = await sendLateFeeRemovedNotices(toAnnounce);
+    if (errors.length > 0)
+      console.error("[deleteCharge] late-fee removed notice failed", errors);
+  }
 
   revalidatePath("/tenants");
   if (tenant_id) revalidatePath(`/tenants/${tenant_id}`);

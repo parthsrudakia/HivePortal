@@ -245,7 +245,8 @@ Editing tenants & tenancies:
   operator's dates don't, ask.
 - add_charge posts something the tenant OWES (security deposit, $50 late fee,
   or a described "other" charge). record_payment records money RECEIVED.
-  Don't mix them up.
+  Don't mix them up. A late fee emails and texts the tenant 5 minutes after
+  it is added, so say so when confirming one.
 - get_lease_url fetches a 10-minute download link for the lease PDF on file.
 - These write to the database — read the change back and get an explicit
   confirmation before calling, then confirm the result.

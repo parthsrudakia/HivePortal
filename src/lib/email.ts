@@ -912,6 +912,113 @@ export async function sendOtherChargeNoticeGmail(
   return result;
 }
 
+// ----------------------------------------------------------------------------
+// Late-fee notices: one when a late fee is charged (automatic monthly run or
+// added by hand) and one when a late fee the tenant was told about is removed.
+// Email and text both (see charge-notices.ts). Branded via Resend and signed
+// by Parth for non-NY; plain unbranded Gmail for NY.
+// ----------------------------------------------------------------------------
+
+export type LateFeeNotice = {
+  event: "charged" | "removed";
+  amount: number;
+  /** The month the fee is for, e.g. "December". */
+  monthLabel: string;
+  unitLabel: string;
+  /** Tenant's full name, for the greeting. */
+  tenantName?: string | null;
+};
+
+function lateFeeAmount(n: LateFeeNotice): string {
+  return `$${n.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+}
+
+function lateFeeSubject(n: LateFeeNotice): string {
+  return n.event === "charged"
+    ? "Late fee added to your account"
+    : "Late fee removed from your account";
+}
+
+/** The two sentences of the notice, shared by the email and the text. */
+function lateFeeLines(n: LateFeeNotice): [string, string] {
+  const amount = lateFeeAmount(n);
+  return n.event === "charged"
+    ? [
+        `A ${amount} late fee for ${n.monthLabel} has been added to your account because payment was not received on time.`,
+        "Please send your outstanding balance, including this fee, as soon as possible. If you've already paid, let us know.",
+      ]
+    : [
+        `The ${amount} late fee for ${n.monthLabel} has been removed from your account.`,
+        "You do not need to pay it. If you already paid it, it stays on your account as a credit toward your next payment.",
+      ];
+}
+
+function lateFeeText(n: LateFeeNotice, signoff: string): string {
+  const [first, second] = lateFeeLines(n);
+  return `${greeting(n.tenantName)}\n\n${first}\n\n${second}\n\n${signoff}`;
+}
+
+/** The same notice as a text: one paragraph, no sign-off name. */
+export function lateFeeSmsText(n: LateFeeNotice): string {
+  const [first, second] = lateFeeLines(n);
+  // Follows "Hi Sam," on the same line, so it starts lower-case.
+  const lead = first.charAt(0).toLowerCase() + first.slice(1);
+  return `${greeting(n.tenantName)} ${lead} ${second} Thanks`;
+}
+
+export async function sendLateFeeNotice(
+  to: string,
+  n: LateFeeNotice,
+): Promise<SendResult> {
+  const subject = lateFeeSubject(n);
+  const [first, second] = lateFeeLines(n);
+  const text = lateFeeText(n, "Thanks,\nParth");
+  const html = `<div style="margin:0; padding:20px 12px; background:#f5f2ed; font-family:'DM Sans',Arial,Helvetica,sans-serif;">
+  <div style="max-width:480px; margin:0 auto; background:#fefdfb; border:1px solid #e8e3db; border-radius:16px; overflow:hidden;">
+    <div style="height:6px; background:#d4920b;"></div>
+    <div style="padding:24px 20px;">
+      <h1 style="margin:0 0 4px; font-size:22px; line-height:1.25; color:#1a1a18; font-weight:600;">${n.event === "charged" ? "Late fee added" : "Late fee removed"}</h1>
+      <p style="margin:0; font-size:15px; color:#8a8378;">${escapeHtml(n.monthLabel)} · ${escapeHtml(n.unitLabel)}</p>
+      <div style="margin:20px 0; background:#f5f2ed; border-radius:12px; padding:16px 18px;">
+        <p style="margin:0; font-size:12px; text-transform:uppercase; letter-spacing:0.06em; color:#8a8378;">${n.event === "charged" ? "Late fee" : "Late fee removed"}</p>
+        <p style="margin:4px 0 0; font-size:24px; font-weight:600; color:#1a1a18;">${lateFeeAmount(n)}</p>
+      </div>
+      <p style="margin:0; font-size:15px; color:#1a1a18; line-height:1.5;">${escapeHtml(greeting(n.tenantName))}</p>
+      <p style="margin:14px 0 0; font-size:15px; color:#1a1a18; line-height:1.5;">${escapeHtml(first)}</p>
+      <p style="margin:14px 0 0; font-size:15px; color:#1a1a18; line-height:1.5;">${escapeHtml(second)}</p>
+      <p style="margin:20px 0 0; font-size:15px; color:#1a1a18; line-height:1.5;">Thanks,<br>Parth</p>
+    </div>
+  </div>
+</div>`;
+  return sendViaResend(
+    { to, from: resendFrom(), replyTo: process.env.RESEND_REPLY_TO, subject, text, html },
+    { type: "late_fee", context: `${n.unitLabel} · ${n.monthLabel} · ${n.event}` },
+  );
+}
+
+export async function sendLateFeeNoticeGmail(
+  to: string,
+  n: LateFeeNotice,
+): Promise<SendResult> {
+  const subject = lateFeeSubject(n);
+  const text = lateFeeText(n, "Thanks");
+  const tracked = trackedPlainText(text);
+  const result = await sendGmailMessage({ to, subject, text, html: tracked.html });
+  await logEmail({
+    type: "late_fee",
+    recipient: to,
+    subject,
+    context: `${n.unitLabel} · ${n.monthLabel} · ${n.event} · new_york_gmail`,
+    channel: "gmail",
+    status: result.ok ? "sent" : "failed",
+    error: result.ok ? null : result.error,
+    resend_id: result.ok ? result.id || null : null,
+    track_id: result.ok ? tracked.trackId : null,
+    attempts: result.attempts,
+  });
+  return result;
+}
+
 // Internal heads-up to the operator that a tenant's lease is ending soon (45
 // days out by default). Not sent to the tenant.
 export async function sendLeaseEndReminder(

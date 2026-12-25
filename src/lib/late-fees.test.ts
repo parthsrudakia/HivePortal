@@ -116,7 +116,7 @@ describe("late fees wait for bank data covering all of the 6th", () => {
   });
 
   it.each(["2026-11-07", "2026-11-20"])(
-    "covers till %s: runs exactly as before",
+    "covers till %s: charges the fee and queues the tenant notice",
     async (coversTill) => {
       const { supabase, writes } = fakeSupabase({ coversTill });
 
@@ -145,6 +145,13 @@ describe("late fees wait for bank data covering all of the 6th", () => {
             dedupe_key: "late_fee:2026-11",
             note: "Auto — balance unpaid after 2026-11-06",
           },
+        },
+        // The tenant's email + text about the fee, due at once (the fake
+        // answers every insert with id "batch-1").
+        {
+          table: "charge_notices",
+          op: "insert",
+          row: { charge_id: "batch-1", send_after: expect.any(String) },
         },
         { table: "rent_reminder_batches", op: "update", row: { recipient_count: 1 } },
       ]);

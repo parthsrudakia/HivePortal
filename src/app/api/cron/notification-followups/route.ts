@@ -122,8 +122,9 @@ export async function GET(req: NextRequest) {
     }),
   );
 
-  // Safety net for the 5-minute-delayed "Other" charge emails, normally sent
-  // within a minute of coming due by pg_cron → /api/cron/charge-notices.
+  // Sends the notices for the late fees charged above, and is the safety net
+  // for the 5-minute-delayed charge notices, normally sent within a minute of
+  // coming due by pg_cron → /api/cron/charge-notices.
   const chargeNotices = await flushChargeNotices().catch((e) => ({
     error: e instanceof Error ? e.message : "charge notices failed",
   }));

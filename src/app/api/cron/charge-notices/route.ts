@@ -1,6 +1,6 @@
 /**
- * Sends "Other" charge emails once their 5-minute correction window is up
- * (see src/lib/charge-notices.ts). Pinged every minute by Supabase pg_cron —
+ * Sends the queued charge notices ("Other" charge emails, late-fee emails and
+ * texts) once they are due (see src/lib/charge-notices.ts). Pinged every minute by Supabase pg_cron —
  * only when a notice is due — since Vercel Hobby crons are daily-only.
  */
 
