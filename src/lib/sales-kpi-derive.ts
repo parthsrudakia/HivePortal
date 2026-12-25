@@ -20,11 +20,19 @@
  *   followed up     we wrote again FOLLOW_UP_GAP_HOURS or more after our own
  *                   previous message, with nothing from the renter in between
  *   never answered  no non-automatic message from us at all
- *   waiting on us   the renter wrote last
+ *   waiting on us   the renter wrote last, and we have not yet given them
+ *                   Vinny's number (a "thanks" after the handoff is not a
+ *                   question for us)
  * Handoff, rejected, followed up and never answered belong to the day the
  * lead arrived, so a lead from Monday handed over on Wednesday raises
  * Monday's count. Rejected leads are left out of followed up, never answered
  * and waiting on us.
+ *
+ * One renter often writes about several ads on the same account, and the
+ * agent answers in one conversation. So a thread is not never answered, nor
+ * waiting on us, when the same renter (same name, same account + platform +
+ * agent) got a reply from us in another thread at or after their message, or
+ * was handed off in any of them. Each thread still counts as its own lead.
  */
 
 import {
@@ -152,11 +160,17 @@ type Facts = {
   firstReplyAt: number | null;
   /** Both ends of the first reply carry a real clock time. */
   replyTimed: boolean;
+  /** The renter's first message showed only a date. */
+  firstInApprox: boolean;
   handoff: boolean;
   rejected: boolean;
   followedUp: boolean;
-  /** Set when the renter wrote last. */
+  /** Set when the renter wrote last and has not been handed off. */
   waitingSince: number | null;
+  /** The renter's last message showed only a date. */
+  waitingApprox: boolean;
+  /** Our non-automatic messages: when each was sent and whether only its date is known. */
+  ours: { at: number; approx: boolean }[];
 };
 
 function factsOf(thread: ActivityThread, msgs: ActivityMessage[], phones: string[]): Facts | null {
@@ -184,17 +198,46 @@ function factsOf(thread: ActivityThread, msgs: ActivityMessage[], phones: string
     }
   }
   const last = real.at(-1)!;
+  const handoff = ours.some((m) => mentionsPhone(m.body, phones));
+  const waiting = last.direction === "in" && !handoff;
   return {
     thread,
     day,
     firstInAt: firstIn.at,
     firstReplyAt: firstReply?.at ?? null,
     replyTimed: !firstIn.time_approx && !!firstReply && !firstReply.time_approx,
-    handoff: ours.some((m) => mentionsPhone(m.body, phones)),
+    firstInApprox: !!firstIn.time_approx,
+    handoff,
     rejected: thread.rejected_at !== null,
     followedUp,
-    waitingSince: last.direction === "in" ? last.at : null,
+    waitingSince: waiting ? last.at : null,
+    waitingApprox: waiting && !!last.time_approx,
+    ours: ours.map((m) => ({ at: m.at, approx: !!m.time_approx })),
   };
+}
+
+/** The renter as one person across their threads: case, spacing and accents ignored. */
+const renterKey = (lead: string) =>
+  lead
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * Whether a message of ours came at or after a renter's message. When either
+ * side shows only a date, the clock time is a placeholder, so the Eastern
+ * days are compared instead.
+ */
+function atOrAfter(ourAt: number, ourApprox: boolean, renterAt: number, renterApprox: boolean): boolean {
+  if (ourApprox || renterApprox) return easternDay(ourAt) >= easternDay(renterAt);
+  return ourAt >= renterAt;
+}
+
+/** The renter was handed off, or got a reply at or after `since`, in one of `others`. */
+function handledElsewhere(others: Facts[], since: number, sinceApprox: boolean): boolean {
+  return others.some((o) => o.handoff || o.ours.some((m) => atOrAfter(m.at, m.approx, since, sinceApprox)));
 }
 
 const streamKey = (r: { account_key: string; platform: string; agent: string }) =>
@@ -280,12 +323,31 @@ export function deriveKpis(
     return s;
   };
 
+  // Every thread's facts first, so each can see the same renter's other threads.
+  const facts: Facts[] = [];
+  const byRenter = new Map<string, Facts[]>();
   for (const t of threads) {
-    const s = stream(t);
+    stream(t);
     const f = factsOf(t, byThread.get(t.id) ?? [], opts.phones);
     if (!f) continue;
+    facts.push(f);
+    const k = `${streamKey(t)}\u0000${renterKey(t.lead)}`;
+    const list = byRenter.get(k);
+    if (list) list.push(f);
+    else byRenter.set(k, [f]);
+  }
+
+  for (const f of facts) {
+    const t = f.thread;
+    const s = stream(t);
+    const others = (byRenter.get(`${streamKey(t)}\u0000${renterKey(t.lead)}`) ?? []).filter((o) => o !== f);
     const b = bucket(t, f.day);
-    const neverAnswered = f.firstReplyAt === null && !f.rejected;
+    const neverAnswered =
+      f.firstReplyAt === null && !f.rejected && !handledElsewhere(others, f.firstInAt, f.firstInApprox);
+    const waitingSince =
+      f.waitingSince !== null && !f.rejected && !handledElsewhere(others, f.waitingSince, f.waitingApprox)
+        ? f.waitingSince
+        : null;
     b.leads++;
     if (f.firstReplyAt !== null && f.replyTimed) b.replyHours.push((f.firstReplyAt - f.firstInAt) / HOUR);
     if (f.handoff) b.handoffs++;
@@ -315,12 +377,12 @@ export function deriveKpis(
     }
 
     const ad = { ...(t.address ? { address: t.address } : {}), ...(t.ad_ref ? { ad_ref: t.ad_ref } : {}) };
-    if (f.waitingSince !== null && !f.rejected)
+    if (waitingSince !== null)
       s.waiting.push({
         lead: t.lead,
-        days_waiting: Math.max(0, Math.round(((now - f.waitingSince) / DAY) * 10) / 10),
+        days_waiting: Math.max(0, Math.round(((now - waitingSince) / DAY) * 10) / 10),
         ...ad,
-        last_message_at: easternStamp(f.waitingSince),
+        last_message_at: easternStamp(waitingSince),
         thread_id: t.id,
       });
     if (neverAnswered)
