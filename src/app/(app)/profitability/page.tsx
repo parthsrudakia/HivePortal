@@ -146,7 +146,6 @@ export default async function ProfitabilityPage({ searchParams }: PageProps) {
     return vals.length > 0 ? vals.reduce((s, c) => s + c.value, 0) : null;
   });
   const grandTotal = grid.reduce((s, r) => s + (r.total ?? 0), 0);
-  const anyEstimates = grid.some((r) => r.cells.some((c) => c?.estimated));
 
   // The books start at PROFIT_DATA_START — in the start year the empty
   // leading months are dropped from the grid and charts entirely (earlier
@@ -435,9 +434,12 @@ export default async function ProfitabilityPage({ searchParams }: PageProps) {
 
       {view !== "summary" && (
       <>
-      <section className="mt-6 overflow-x-auto rounded-2xl bg-white shadow-sm">
+      {/* This section is also the vertical scroller (viewport-capped): sticky
+          sticks only within its scroll container, so the top-0 thead needs
+          the vertical scrolling to happen here, not on the page. */}
+      <section className="mt-6 max-h-[calc(100dvh-5.5rem)] overflow-auto rounded-2xl bg-white shadow-sm">
         <table className="w-full min-w-[1100px] text-sm">
-          <thead className="text-xs uppercase tracking-wide text-muted">
+          <thead className="sticky top-0 z-20 bg-white text-xs uppercase tracking-wide text-muted shadow-sm">
             <tr className="bg-warm/60">
               <th className="rounded-tl-2xl px-4 py-2" />
               {quarters.map(({ q, span }) => (
@@ -550,24 +552,6 @@ export default async function ProfitabilityPage({ searchParams }: PageProps) {
           )}
         </table>
       </section>
-
-      <p className="mt-4 max-w-4xl text-xs text-muted">
-        Rent Charged is the rent billed to the unit&apos;s tenants for the
-        month, as on their ledgers (prorated first and last months included;
-        late fees, utility shares and deposits are not counted, and it does
-        not depend on when the tenant paid). Rent Paid, Internet, Cleaning,
-        and Insurance are the unit&apos;s flat monthly figures; Amenity and
-        Misc are the yearly figures ÷ 12 — all from the property&apos;s Edit
-        page, and shown only for months inside the unit&apos;s lease window.
-        {anyEstimates && (
-          <>
-            {" "}
-            <span className="text-accent-text">~ amounts</span> are estimates:
-            no utility bill for that unit that month, so it uses the average
-            of similar units (same bedroom count).
-          </>
-        )}
-      </p>
       </>
       )}
     </div>
