@@ -181,36 +181,51 @@ function monthCharge(
 }
 
 /**
- * Cumulative rent owed from the anchor (or the tenancy's start month, if that
- * is later) through the current month, capped at the move-out month. Each
- * month bills the rate in effect that month (see rateForMonth), so a rent
- * change reprices future months only.
+ * The rent billed month by month, from the anchor (or the tenancy's start
+ * month, if that is later) through the current month, capped at the move-out
+ * month. Each month bills the rate in effect that month (see rateForMonth),
+ * so a rent change reprices future months only. These are the "Rent · Month"
+ * lines on the tenant's ledger; Profitability counts them as the month's rent.
  */
-function rentDue(
+export function monthlyRentCharges(
   t: LedgerTenancy,
   todayIso: string,
-  rentChanges: RentChange[],
-): number {
+  rentChanges: RentChange[] = [],
+): { month: string; amount: number }[] {
   // A tenancy is not billable until its actual move-in date. Comparing only
   // month indexes previously charged an upcoming tenant from the first day of
   // their start month.
-  if (t.start_date > todayIso) return 0;
+  if (t.start_date > todayIso) return [];
   const anchorIdx = monthIndex(LEDGER_ANCHOR);
   const startIdx = monthIndex(t.start_date);
   const effStart = Math.max(anchorIdx, startIdx);
   let end = monthIndex(todayIso);
   if (t.move_out_date) end = Math.min(end, monthIndex(t.move_out_date));
-  if (end < effStart) return 0;
 
   const pausedDay = t.paused_at ? t.paused_at.slice(0, 10) : null;
-  let total = 0;
+  const out: { month: string; amount: number }[] = [];
   for (let idx = effStart; idx <= end; idx++) {
     // Paused tenancies accrue nothing for months that begin on/after the
     // pause date; a month already underway when the pause landed stays billed.
     if (pausedDay && firstOfMonthISO(idx) >= pausedDay) continue;
-    total += monthCharge(idx, startIdx, anchorIdx, t, rentChanges);
+    out.push({
+      month: firstOfMonthISO(idx).slice(0, 7),
+      amount: monthCharge(idx, startIdx, anchorIdx, t, rentChanges),
+    });
   }
-  return total;
+  return out;
+}
+
+/** Cumulative rent owed: the sum of {@link monthlyRentCharges}. */
+function rentDue(
+  t: LedgerTenancy,
+  todayIso: string,
+  rentChanges: RentChange[],
+): number {
+  return monthlyRentCharges(t, todayIso, rentChanges).reduce(
+    (s, c) => s + c.amount,
+    0,
+  );
 }
 
 export function computeLedger(

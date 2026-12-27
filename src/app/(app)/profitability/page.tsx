@@ -33,7 +33,7 @@ const MONTHS = PROFIT_MONTHS;
 const VIEWS = [
   { key: "summary", label: "Summary" },
   { key: "profit", label: "Profit" },
-  { key: "collection", label: "Rent Collection" },
+  { key: "collection", label: "Rent Charged" },
   { key: "rent_paid", label: "Rent Paid" },
   { key: "utilities", label: "Utilities" },
   { key: "internet", label: "Internet" },
@@ -243,7 +243,7 @@ export default async function ProfitabilityPage({ searchParams }: PageProps) {
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-1.5 text-ink">Rent collection (units)</td>
+                    <td className="py-1.5 text-ink">Rent charged (units)</td>
                     <td className="py-1.5 text-right tabular-nums text-ink">
                       {fmtMoney(unitRevenueYear)}
                     </td>
@@ -552,8 +552,10 @@ export default async function ProfitabilityPage({ searchParams }: PageProps) {
       </section>
 
       <p className="mt-4 max-w-4xl text-xs text-muted">
-        Rent Collection is every tenant payment dated in the month (security
-        deposits excluded, refunds subtracted). Rent Paid, Internet, Cleaning,
+        Rent Charged is the rent billed to the unit&apos;s tenants for the
+        month, as on their ledgers (prorated first and last months included;
+        late fees, utility shares and deposits are not counted, and it does
+        not depend on when the tenant paid). Rent Paid, Internet, Cleaning,
         and Insurance are the unit&apos;s flat monthly figures; Amenity and
         Misc are the yearly figures ÷ 12 — all from the property&apos;s Edit
         page, and shown only for months inside the unit&apos;s lease window.

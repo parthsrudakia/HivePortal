@@ -253,13 +253,13 @@ Because Collected is deposit-adjusted and cycle-scoped, a tenant paying off *las
 - **Match / Mismatch / Missing** — per-tenant comparison of expected rent vs. what arrived (see Reconciliation).
 
 ### Reports vs. Profitability vs. the tracker
-The three surfaces define "collected" differently, on purpose:
+The three surfaces count income differently, on purpose:
 
 | Surface | Period | Counts | Deposit adjustment |
 |---|---|---|---|
 | Rent Tracker / Dashboard | 27th → 26th cycle | rent payments − refunds | yes |
 | Reports | calendar month | rent payments − refunds | no |
-| Profitability | calendar month | every payment type except security deposit, − refunds | n/a |
+| Profitability | calendar month | rent charged for the month (not payments) | n/a |
 `,
   },
   {
@@ -492,9 +492,9 @@ Logins for payment portals, maintenance portals, utilities, internet, building l
     title: "Profitability & Reports",
     body: `
 ### Profitability (Profitability access)
-A per-unit P&L for a chosen year, with tabs for Summary, Profit, Rent Collection, Rent Paid, Utilities, Internet, Cleaning, Amenity Fees, Misc Fees and Insurance; each tab is a units × months grid grouped by quarter with totals.
+A per-unit P&L for a chosen year, with tabs for Summary, Profit, Rent Charged, Rent Paid, Utilities, Internet, Cleaning, Amenity Fees, Misc Fees and Insurance; each tab is a units × months grid grouped by quarter with totals.
 
-- **Revenue** per unit-month is every payment dated in that calendar month except security deposits (refunds subtract), plus any manual revenue line items.
+- **Revenue** per unit-month is the **rent charged** to that unit's tenants for the month: the "Rent · Month" lines on their ledgers, so prorated first and last months, rent changes and pauses are all reflected. Late fees, utility overcharges and security deposits are not counted. It is what was billed, not what was received: rent a tenant has not paid still counts, and a payment arriving early or late does not move income between months. Manual revenue line items are added on top.
 - **Expenses** come from the property record: master-lease rent, internet, cleaning and insurance as flat monthly figures; amenity and misc fees as the yearly figure ÷ 12 — all only inside the unit's lease window. **Utilities** are the bills falling in that month; when a month has no bill, the average for units with the same bedroom count (or all units) is used and shown with a "~" as an estimate.
 - **Profit** = revenue − every expense. Cells are blank for months before the books start, for future months, and outside the lease window when there's no revenue.
 - **The books start June 2026**: earlier months are dropped from the grid and charts, and the year picker can't go below 2026 or above the current year.

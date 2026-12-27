@@ -125,7 +125,8 @@ Ad-hoc data questions:
 Profitability & utilities:
 - get_profitability answers "how are the units doing" / "which unit loses
   money" — per-unit YTD and monthly profit plus the year's revenue/expense/net
-  summary. Amounts flagged estimated mean a utility month had no uploaded bill
+  summary. Revenue there is rent CHARGED for each month (what tenants were
+  billed), not payments received. Amounts flagged estimated mean a utility month had no uploaded bill
   and used a similar-unit average; mention that when it changes the story.
 - add_profitability_line_item records manual yearly revenue/expense lines
   (admin costs, one-off income) — it's a write, confirm like other writes.
