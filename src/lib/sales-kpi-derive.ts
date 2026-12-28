@@ -217,7 +217,7 @@ function factsOf(thread: ActivityThread, msgs: ActivityMessage[], phones: string
 }
 
 /** The renter as one person across their threads: case, spacing and accents ignored. */
-const renterKey = (lead: string) =>
+export const renterKey = (lead: string) =>
   lead
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")

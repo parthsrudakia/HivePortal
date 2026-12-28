@@ -27,6 +27,7 @@ import {
   filtersToParams,
   hasKpiParams,
   inventoryResolver,
+  kpiMismatches,
   streetBuildings,
   streetName,
   normalizeFilters,
@@ -35,6 +36,7 @@ import {
   rangeBounds,
   weekdayAverages,
   sameFilters,
+  type DailyPoint,
   type DayRow,
   type StreamRow,
 } from "@/lib/sales-kpis";
@@ -352,5 +354,40 @@ describe("aggregateByAccount", () => {
 
   it("tells accounts apart by name, ignoring case and spacing", () => {
     expect(accountKey("  Vineet   SpareRoom ")).toBe(accountKey("vineet spareroom"));
+  });
+});
+
+describe("kpiMismatches: the agent's own counts against its chats", () => {
+  const point = (day: string, o: Partial<DailyPoint> = {}): DailyPoint => ({
+    day,
+    leads: 0,
+    replies: 0,
+    handoffs: 0,
+    followedUp: 0,
+    neverAnswered: 0,
+    rejected: 0,
+    firstReplyHours: null,
+    ...o,
+  });
+
+  it("names the counts that are far apart", () => {
+    const reported = [point("2026-12-01", { leads: 60, handoffs: 6, neverAnswered: 30 }), point("2026-12-02", { leads: 62, handoffs: 8, neverAnswered: 22 })];
+    const computed = [point("2026-12-01", { leads: 61, handoffs: 12, neverAnswered: 20 }), point("2026-12-02", { leads: 63, handoffs: 10, neverAnswered: 11 })];
+    expect(kpiMismatches(reported, computed)).toEqual([
+      { label: "Handed over", reported: 14, computed: 22 },
+      { label: "Never answered", reported: 52, computed: 31 },
+    ]);
+  });
+
+  it("lets small differences pass", () => {
+    const reported = [point("2026-12-01", { leads: 67, handoffs: 20, neverAnswered: 6, rejected: 4 })];
+    const computed = [point("2026-12-01", { leads: 68, handoffs: 21, neverAnswered: 5, rejected: 5 })];
+    expect(kpiMismatches(reported, computed)).toEqual([]);
+  });
+
+  it("compares only days both sides have, and only counts the agent sent", () => {
+    const reported = [point("2026-12-01", { leads: 5, handoffs: null })];
+    const computed = [point("2026-12-01", { leads: 5, handoffs: 9 }), point("2026-12-02", { leads: 40 })];
+    expect(kpiMismatches(reported, computed)).toEqual([]);
   });
 });

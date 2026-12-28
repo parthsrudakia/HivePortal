@@ -474,6 +474,44 @@ export type AccountKpis = {
   byAccount?: { name: string; leads: number }[];
 };
 
+/** The counts an agent and the portal both keep, day by day. */
+export const COMPARED_COUNTS = [
+  { key: "leads", label: "Leads" },
+  { key: "replies", label: "Replies" },
+  { key: "handoffs", label: "Handed over" },
+  { key: "rejected", label: "Rejected" },
+  { key: "neverAnswered", label: "Never answered" },
+] as const;
+
+/** Totals this far apart, in number and in share of the larger one, are a mismatch and not noise. */
+const MISMATCH_MIN = 5;
+const MISMATCH_SHARE = 0.2;
+
+export type KpiMismatch = { label: string; reported: number; computed: number };
+
+/**
+ * The counts where an agent's own totals are far from what its chats show.
+ * Only days both sides have are added up, and only counts the agent sent.
+ */
+export function kpiMismatches(reported: DailyPoint[], computed: DailyPoint[]): KpiMismatch[] {
+  const byDay = new Map(computed.map((d) => [d.day, d]));
+  const out: KpiMismatch[] = [];
+  for (const { key, label } of COMPARED_COUNTS) {
+    let r = 0;
+    let c = 0;
+    for (const day of reported) {
+      const theirs = day[key];
+      const ours = byDay.get(day.day)?.[key];
+      if (theirs === null || ours === null || ours === undefined) continue;
+      r += theirs;
+      c += ours;
+    }
+    const gap = Math.abs(r - c);
+    if (gap >= MISMATCH_MIN && gap >= MISMATCH_SHARE * Math.max(r, c)) out.push({ label, reported: r, computed: c });
+  }
+  return out;
+}
+
 /** With no start date chosen, "Waiting on us" stops at threads this old: past it the lead is gone, not waiting. */
 export const WAITING_MAX_DAYS = 45;
 

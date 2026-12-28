@@ -19,7 +19,8 @@ export type EmailType =
   | "late_fee"
   | "emergency_contact"
   | "move_out_notice"
-  | "sales_kpi_alert";
+  | "sales_kpi_alert"
+  | "sales_kpi_waiting";
 
 export const EMAIL_TYPE_LABELS: Record<EmailType, string> = {
   rent_reminder: "Rent reminder (monthly)",
@@ -41,6 +42,7 @@ export const EMAIL_TYPE_LABELS: Record<EmailType, string> = {
   emergency_contact: "Emergency contact request",
   move_out_notice: "Move-out notice (day before)",
   sales_kpi_alert: "Sales KPIs: account gone quiet",
+  sales_kpi_waiting: "Sales KPIs: people waiting for a reply",
 };
 
 /**
