@@ -2,9 +2,11 @@
  * Unit profitability — the shared computation behind the /profitability page
  * and the Telegram bot's get_profitability tool, so both always agree.
  *
- * One year at a time: units × months per metric, where Rent Collection is
- * every tenant payment dated in the calendar month (deposits excluded,
- * refunds subtracting), Rent Paid / Internet / Cleaning / Insurance are the
+ * One year at a time: units × months per metric, where Rent Charged is the
+ * rent billed to the unit's tenants for the month (the "Rent · Month" lines
+ * on their ledgers: prorated first/last months, rent changes and pauses
+ * included; late fees, utility shares and deposits are not rent, and whether
+ * or when the tenant paid plays no part), Rent Paid / Internet / Cleaning / Insurance are the
  * actual costs recorded for the month (profit_costs) or else the unit's flat
  * monthly figures, Amenity / Misc are the actual charges once a unit has any
  * for the year or else yearly ÷ 12, Company costs are the month's unit-less
@@ -17,6 +19,11 @@
 
 import { one } from "@/lib/relations";
 import { allLedgerRows } from "@/lib/rent-data";
+import {
+  monthlyRentCharges,
+  type LedgerTenancy,
+  type RentChange,
+} from "@/lib/rent";
 import { billMonth, type BillRow } from "@/lib/utility-bills";
 import {
   loadProfitCosts,
@@ -94,15 +101,11 @@ export type ProfitLineItem = {
   amount: number;
 };
 
-type PaymentRow = {
-  amount: number | string;
-  paid_on: string;
-  payment_type: string;
-  tenancies:
-    | { rooms: { property_id: string | null } | { property_id: string | null }[] | null }
-    | { rooms: { property_id: string | null } | { property_id: string | null }[] | null }[]
-    | null;
+type TenancyRow = LedgerTenancy & {
+  id: string;
+  rooms: { property_id: string | null } | { property_id: string | null }[] | null;
 };
+type RentChangeRow = RentChange & { tenancy_id: string };
 
 // Works with both the cookie-session server client and the service-role
 // client; some tables involved post-date the generated types anyway.
@@ -164,11 +167,13 @@ export async function loadProfitability(
     year > START_YEAR ? 0 : year === START_YEAR ? START_MONTH_IDX : 12;
   const inRange = (m: number) => m >= firstMonthIdx && m <= lastMonthIdx;
 
-  // Payments and bills outgrow the 1,000-row response cap, so they page
-  // through allLedgerRows (exact count, stable order) instead of one select.
+  // Tenancies, rent history and bills can outgrow the 1,000-row response cap,
+  // so they page through allLedgerRows (exact count, stable order, and a loud
+  // failure instead of a short read) rather than one select.
   const [
     { data: properties },
-    payments,
+    tenancies,
+    rentHistory,
     bills,
     { data: lineItemRows },
     costRows,
@@ -182,15 +187,20 @@ export async function loadProfitability(
          internet_monthly, cleaning_fee_monthly, insurance_monthly`,
       )
       .order("street_address") as Promise<{ data: ProfitUnit[] | null }>,
-    allLedgerRows<PaymentRow>("payments", (from, to) =>
+    allLedgerRows<TenancyRow>("tenancies", (from, to) =>
       supabase
-        .from("payments")
+        .from("tenancies")
         .select(
-          "amount, paid_on, payment_type, tenancies!inner(rooms!inner(property_id))",
+          "id, monthly_rent, first_month_rent, last_month_rent, security_deposit, start_date, move_out_date, paused_at, rooms(property_id)",
           { count: "exact" },
         )
-        .gte("paid_on", `${year}-01-01`)
-        .lte("paid_on", `${year}-12-31`)
+        .order("id")
+        .range(from, to),
+    ),
+    allLedgerRows<RentChangeRow>("rent history", (from, to) =>
+      supabase
+        .from("tenancy_rent_history")
+        .select("tenancy_id, effective_month, monthly_rent", { count: "exact" })
         .order("id")
         .range(from, to),
     ),
@@ -225,18 +235,27 @@ export async function loadProfitability(
     return true;
   };
 
-  // Revenue collected per unit per month.
+  // Rent charged per unit per month: every tenancy's ledger rent lines for the
+  // year, under the unit its room belongs to. Billed through the current
+  // month, exactly as the tenant's ledger shows it.
+  const rentChangesBy = new Map<string, RentChange[]>();
+  for (const r of rentHistory) {
+    const list = rentChangesBy.get(r.tenancy_id);
+    if (list) list.push(r);
+    else rentChangesBy.set(r.tenancy_id, [r]);
+  }
   const collection = new Map<string, number[]>(
     units.map((p) => [p.id, Array(12).fill(0)]),
   );
-  for (const pay of payments) {
-    const propertyId = one(one(pay.tenancies)?.rooms ?? null)?.property_id;
+  for (const t of tenancies) {
+    const propertyId = one(t.rooms ?? null)?.property_id;
     if (!propertyId) continue;
-    if (pay.payment_type === "security_deposit") continue;
     const arr = collection.get(propertyId);
     if (!arr) continue;
-    const m = Number(pay.paid_on.slice(5, 7)) - 1;
-    arr[m] += (pay.payment_type === "refund" ? -1 : 1) * Number(pay.amount);
+    for (const c of monthlyRentCharges(t, todayIso, rentChangesBy.get(t.id) ?? [])) {
+      if (c.month.slice(0, 4) !== String(year)) continue;
+      arr[Number(c.month.slice(5, 7)) - 1] += c.amount;
+    }
   }
 
   // Actual utility spend per unit per month.

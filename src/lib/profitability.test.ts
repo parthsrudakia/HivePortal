@@ -19,12 +19,18 @@ const unit: ProfitUnit = {
   insurance_monthly: null,
 };
 
-// 1,500 July payments of $10 and 1,200 August bills of $1: both past the cap.
-const payments = Array.from({ length: 1_500 }, () => ({
-  amount: 10,
-  paid_on: "2026-07-03",
-  payment_type: "rent",
-  tenancies: { rooms: { property_id: "p1" } },
+// 1,500 tenancies that each lived in the unit for July only at $10, and
+// 1,200 August bills of $1: both past the cap.
+const tenancies = Array.from({ length: 1_500 }, (_, i) => ({
+  id: `t${i}`,
+  monthly_rent: 10,
+  first_month_rent: null,
+  last_month_rent: null,
+  security_deposit: null,
+  start_date: "2026-07-01",
+  move_out_date: "2026-07-31",
+  paused_at: null,
+  rooms: { property_id: "p1" },
 }));
 const bills = Array.from({ length: 1_200 }, (_, i) => ({
   id: `b${i}`,
@@ -45,15 +51,15 @@ const bills = Array.from({ length: 1_200 }, (_, i) => ({
 }));
 
 const client = (fail?: (table: string) => boolean) =>
-  cappedClient({ properties: [unit], payments, utility_bills: bills }, fail);
+  cappedClient({ properties: [unit], tenancies, utility_bills: bills }, fail);
 
 describe("loadProfitability past the 1,000-row cap", () => {
   it("one unpaged read only sees the first 1,000 rows (what the page used to get)", async () => {
-    const { data } = await client().from("payments").select("amount");
+    const { data } = await client().from("tenancies").select("id");
     expect(data).toHaveLength(ROW_CAP);
   });
 
-  it("counts every payment and every bill", async () => {
+  it("counts every tenancy's rent and every bill", async () => {
     const data = await loadProfitability(client(), 2026, "2026-11-03");
     const JUL = 6;
     const AUG = 7;
@@ -62,11 +68,14 @@ describe("loadProfitability past the 1,000-row cap", () => {
     expect(data.summary.unitRevenueYear).toBe(15_000);
   });
 
-  it("fails loudly instead of under-reporting when payments can't be read", async () => {
-    await expect(
-      loadProfitability(client((name) => name === "payments"), 2026, "2026-11-03"),
-    ).rejects.toBeInstanceOf(LedgerDataError);
-  });
+  it.each(["tenancies", "tenancy_rent_history"])(
+    "fails loudly instead of under-reporting when %s can't be read",
+    async (table) => {
+      await expect(
+        loadProfitability(client((name) => name === table), 2026, "2026-11-03"),
+      ).rejects.toBeInstanceOf(LedgerDataError);
+    },
+  );
 });
 
 describe("loadProfitability with actual monthly costs", () => {
@@ -93,7 +102,7 @@ describe("loadProfitability with actual monthly costs", () => {
   ];
   const load = () =>
     loadProfitability(
-      cappedClient({ properties: [flatUnit], payments: [], utility_bills: [], profit_costs: costs }),
+      cappedClient({ properties: [flatUnit], utility_bills: [], profit_costs: costs }),
       2026,
       "2026-11-17",
     );
@@ -128,7 +137,7 @@ describe("loadProfitability with actual monthly costs", () => {
   });
 
   it("falls back to flat figures when the costs table isn't there yet", async () => {
-    const missing = cappedClient({ properties: [flatUnit], payments: [], utility_bills: [] });
+    const missing = cappedClient({ properties: [flatUnit], utility_bills: [] });
     const orig = missing.from;
     missing.from = (name: string) =>
       name === "profit_costs"
@@ -156,7 +165,7 @@ describe("loadProfitability with actual monthly costs", () => {
     await expect(
       loadProfitability(
         cappedClient(
-          { properties: [flatUnit], payments: [], utility_bills: [], profit_costs: costs },
+          { properties: [flatUnit], utility_bills: [], profit_costs: costs },
           (name) => name === "profit_costs",
         ),
         2026,
@@ -172,7 +181,6 @@ describe("unit profit with costs outside the lease window", () => {
     const data = await loadProfitability(
       cappedClient({
         properties: [ended],
-        payments: [],
         utility_bills: [],
         profit_costs: [
           { property_id: "p3", month: "2026-10", cost_type: "misc", amount: 80, label: "Final fee" },
@@ -184,5 +192,89 @@ describe("unit profit with costs outside the lease window", () => {
     const OCT = 9;
     expect(data.cellFor("profit", ended)(OCT)).toEqual({ value: -80, estimated: false });
     expect(data.summary.monthlyNet[OCT]).toBe(-80);
+  });
+});
+
+describe("rent charged is the ledger's rent for the month, not payments", () => {
+  const JUN = 5;
+  const SEP = 8;
+  const OCT = 9;
+  const NOV = 10;
+  const DEC = 11;
+  const base = {
+    monthly_rent: 1_000,
+    first_month_rent: null,
+    last_month_rent: null,
+    security_deposit: 1_000,
+    move_out_date: null,
+    paused_at: null,
+    rooms: { property_id: "p1" },
+  };
+  const load = (rows: unknown[], history: unknown[] = []) =>
+    loadProfitability(
+      cappedClient({
+        properties: [unit],
+        tenancies: rows,
+        tenancy_rent_history: history,
+        // A payment dated in the wrong month must not move income.
+        payments: [{ amount: 5_000, paid_on: "2026-11-02", payment_type: "rent" }],
+        utility_bills: [],
+      }),
+      2026,
+      "2026-11-17",
+    );
+  const charged = async (rows: unknown[], history: unknown[] = []) => {
+    const data = await load(rows, history);
+    return (m: number) => data.cellFor("collection", unit)(m)?.value ?? null;
+  };
+
+  it("bills every month of the stay at the monthly rent, whenever it was paid", async () => {
+    const at = await charged([{ ...base, id: "a", start_date: "2026-01-15" }]);
+    // Before the books start in June the cell is blank.
+    expect(at(JUN - 1)).toBeNull();
+    expect(at(JUN)).toBe(1_000);
+    expect(at(OCT)).toBe(1_000);
+    expect(at(NOV)).toBe(1_000);
+    // December has not happened yet.
+    expect(at(DEC)).toBeNull();
+  });
+
+  it("uses the prorated first and last month, and stops after move-out", async () => {
+    const at = await charged([
+      {
+        ...base,
+        id: "b",
+        start_date: "2026-09-16",
+        first_month_rent: 500,
+        move_out_date: "2026-10-10",
+        last_month_rent: 320,
+      },
+    ]);
+    expect(at(SEP)).toBe(500);
+    expect(at(OCT)).toBe(320);
+    expect(at(NOV)).toBe(0);
+  });
+
+  it("adds up everyone in the unit and leaves out upcoming and paused months", async () => {
+    const at = await charged([
+      { ...base, id: "c", start_date: "2026-06-01" },
+      { ...base, id: "d", start_date: "2026-06-01", monthly_rent: 800, paused_at: "2026-10-20T12:00:00Z" },
+      { ...base, id: "e", start_date: "2026-12-01" },
+    ]);
+    expect(at(OCT)).toBe(1_800);
+    // Paused on Oct 20: October stays billed, November is not.
+    expect(at(NOV)).toBe(1_000);
+  });
+
+  it("bills the rate in effect each month after a rent change", async () => {
+    const at = await charged(
+      [{ ...base, id: "f", start_date: "2026-06-01", monthly_rent: 1_100 }],
+      [
+        { tenancy_id: "f", effective_month: "2026-06-01", monthly_rent: 1_000 },
+        { tenancy_id: "f", effective_month: "2026-11-01", monthly_rent: 1_100 },
+      ],
+    );
+    expect(at(OCT)).toBe(1_000);
+    expect(at(NOV)).toBe(1_100);
   });
 });

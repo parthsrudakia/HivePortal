@@ -89,7 +89,7 @@ export async function getProfitability(args: { year?: number }) {
       ),
     },
     notes:
-      "Rent collection = payments dated in the calendar month (deposits excluded, refunds subtracted). Utility months without a bill use same-bedroom averages (includes_estimated_utilities). Line items are manual yearly amounts and count in the totals but not in monthly figures. Rent paid, internet, cleaning and insurance use the cost recorded for a month (rent portals or manual) and otherwise the unit's flat monthly figure; amenity and misc use recorded charges once a unit has any that year. Company costs (e.g. Upwork) are monthly costs not tied to a unit.",
+      "Revenue (rent_collection_units, revenue_ytd) = rent CHARGED to the unit's tenants for each month, as billed on their ledgers (prorated first/last months included; late fees, utility shares and deposits excluded). It is what was billed, not what was paid: unpaid rent still counts, and payment dates play no part. Utility months without a bill use same-bedroom averages (includes_estimated_utilities). Line items are manual yearly amounts and count in the totals but not in monthly figures. Rent paid, internet, cleaning and insurance use the cost recorded for a month (rent portals or manual) and otherwise the unit's flat monthly figure; amenity and misc use recorded charges once a unit has any that year. Company costs (e.g. Upwork) are monthly costs not tied to a unit.",
   };
 }
 

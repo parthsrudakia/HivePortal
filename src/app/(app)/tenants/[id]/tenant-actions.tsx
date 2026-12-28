@@ -183,7 +183,7 @@ export function DeleteChargeButton({
         onClick={(e) => {
           const msg = many
             ? `Delete all ${chargeIds.length} charges in this line? This cannot be undone.`
-            : "Delete this charge? This cannot be undone.";
+            : "Delete this charge? This cannot be undone. If it is a late fee the tenant was already told about, they will be emailed and texted that it was removed.";
           if (!confirm(msg)) {
             e.preventDefault();
           }

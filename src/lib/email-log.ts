@@ -16,6 +16,7 @@ export type EmailType =
   | "board"
   | "utility_charge"
   | "other_charge"
+  | "late_fee"
   | "emergency_contact"
   | "move_out_notice"
   | "sales_kpi_alert";
@@ -36,6 +37,7 @@ export const EMAIL_TYPE_LABELS: Record<EmailType, string> = {
   board: "Projects board notification",
   utility_charge: "Utility charge notice",
   other_charge: "Ledger charge notice",
+  late_fee: "Late fee notice (charged / removed)",
   emergency_contact: "Emergency contact request",
   move_out_notice: "Move-out notice (day before)",
   sales_kpi_alert: "Sales KPIs: account gone quiet",

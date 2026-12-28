@@ -1,6 +1,7 @@
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { todayISO } from "@/lib/date";
+import { scheduleChargeNotice } from "@/lib/charge-notices";
 import { computeLedger, LEDGER_PAYMENT_CUTOFF } from "@/lib/rent";
 import {
   fetchLedgerSidecars,
@@ -64,17 +65,34 @@ export async function addTenancyCharge(args: {
     throw new Error("charged_on cannot be in the future.");
 
   const supabase = admin();
-  const { error } = await supabase.from("tenancy_charges").insert({
-    tenancy_id: args.tenancy_id,
-    kind: args.kind,
-    amount: args.amount,
-    charged_on: chargedOn,
-    dedupe_key:
-      args.kind === "late_fee" ? `late_fee:${chargedOn.slice(0, 7)}` : null,
-    note: args.note?.trim() || null,
-  });
+  const { data: inserted, error } = await supabase
+    .from("tenancy_charges")
+    .insert({
+      tenancy_id: args.tenancy_id,
+      kind: args.kind,
+      amount: args.amount,
+      charged_on: chargedOn,
+      dedupe_key:
+        args.kind === "late_fee" ? `late_fee:${chargedOn.slice(0, 7)}` : null,
+      note: args.note?.trim() || null,
+    })
+    .select("id")
+    .single();
   if (error) throw new Error(error.message);
-  return { ok: true };
+
+  // A late fee emails and texts the tenant 5 minutes from now, as it does
+  // from the portal. Best-effort: the charge is already on the ledger.
+  let tenant_notice: string | undefined;
+  if (args.kind === "late_fee") {
+    try {
+      await scheduleChargeNotice(inserted.id);
+      tenant_notice = "Tenant will be emailed and texted about this late fee in 5 minutes.";
+    } catch (e) {
+      console.error("[addTenancyCharge] late-fee notice schedule failed", e);
+      tenant_notice = "The late fee is posted, but the tenant notice could not be scheduled.";
+    }
+  }
+  return { ok: true, ...(tenant_notice ? { tenant_notice } : {}) };
 }
 
 // Moved-out tenants whose running ledger still shows money owed — the same
@@ -267,7 +285,8 @@ export const paymentsTools = [
     description:
       "Post an ad-hoc charge a tenant owes on their ledger: security_deposit, " +
       "late_fee (~$50), or other (note required). This is the owed side — use " +
-      "record_payment when money is received.",
+      "record_payment when money is received. A late_fee emails and texts the " +
+      "tenant 5 minutes after it is added.",
     inputSchema: z.object({
       tenancy_id: z.string(),
       kind: z.enum(["security_deposit", "late_fee", "other"]),
