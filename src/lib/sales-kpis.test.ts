@@ -183,8 +183,11 @@ describe("aggregateByAccount", () => {
     expect(wk[6]).toMatchObject({ label: "Sun", avg: 3, days: 1 });
     expect(wk[0]).toMatchObject({ label: "Mon", avg: 1 });
     expect(wk[2].avg).toBeNull();
-    expect(previousBounds({ from: "2026-11-17", to: "2026-11-23" })).toEqual({ from: "2026-11-10", to: "2026-11-16", days: 7 });
+    expect(previousBounds({ from: "2026-12-08", to: "2026-12-14" })).toEqual({ from: "2026-12-01", to: "2026-12-07", days: 7 });
     expect(previousBounds({ from: null, to: null })).toBeNull();
+    // The previous window would start before measurement began: no comparison.
+    expect(previousBounds({ from: "2026-11-25", to: "2026-12-24" })).toBeNull();
+    expect(previousBounds({ from: "2026-12-01", to: "2026-12-07" })).toEqual({ from: "2026-11-24", to: "2026-11-30", days: 7 });
   });
 
   it("combines every account into one overall composite", () => {

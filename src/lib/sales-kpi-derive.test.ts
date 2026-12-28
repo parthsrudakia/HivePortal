@@ -228,6 +228,97 @@ describe("deriveKpis", () => {
     ]);
   });
 
+  it("does not keep a renter waiting on us after we gave them Vinny's number", () => {
+    const { days, streams } = derive(
+      [thread("h")],
+      [
+        msg("h", "in", "2026-12-01T15:00:00Z"),
+        msg("h", "out", "2026-12-01T16:00:00Z", "Please reach out to Vinny at 201-555-0100 to tour"),
+        msg("h", "in", "2026-12-01T16:15:00Z", "thank you, I'll send him a message now"),
+      ],
+    );
+    expect(days[0]).toMatchObject({ leads: 1, handoffs: 1, never_answered: 0 });
+    expect(streams[0].waiting_on_us).toEqual([]);
+  });
+
+  it("counts a renter answered in another thread on the same account as answered", () => {
+    const { days, streams } = derive(
+      [thread("main", { lead: "Kim Lee" }), thread("second", { lead: "kim  LEE", address: "Other Ave" })],
+      [
+        msg("main", "in", "2026-12-01T15:00:00Z"),
+        msg("main", "out", "2026-12-01T16:00:00Z"),
+        // The renter asks about a second ad; we answer in the first conversation.
+        msg("second", "in", "2026-12-02T15:00:00Z"),
+        msg("main", "out", "2026-12-02T16:00:00Z", "Yes, that one is free too"),
+      ],
+    );
+    expect(days.map((d) => d.never_answered)).toEqual([0, 0]);
+    expect(days.map((d) => d.leads)).toEqual([1, 1]);
+    expect(streams[0].waiting_on_us).toEqual([]);
+    expect(streams[0].never_answered_leads).toEqual([]);
+  });
+
+  it("treats a renter handed off in another thread as handled", () => {
+    const { streams } = derive(
+      [thread("main", { lead: "Kim Lee" }), thread("second", { lead: "Kim Lee" })],
+      [
+        msg("main", "in", "2026-12-01T15:00:00Z"),
+        msg("main", "out", "2026-12-01T16:00:00Z", "Text Vinny at 201 555 0100"),
+        msg("second", "in", "2026-12-03T15:00:00Z"),
+      ],
+    );
+    expect(streams[0].waiting_on_us).toEqual([]);
+    expect(streams[0].never_answered_leads).toEqual([]);
+  });
+
+  it("still lists a renter whose only reply elsewhere came before their new message", () => {
+    const { days, streams } = derive(
+      [thread("old", { lead: "Kim Lee" }), thread("new", { lead: "Kim Lee" })],
+      [
+        msg("old", "in", "2026-12-01T15:00:00Z"),
+        msg("old", "out", "2026-12-01T16:00:00Z"),
+        msg("new", "in", "2026-12-03T15:00:00Z"),
+      ],
+    );
+    expect(days.find((d) => d.day === "2026-12-03")).toMatchObject({ never_answered: 1 });
+    expect(streams[0].never_answered_leads).toEqual([expect.objectContaining({ thread_id: "new" })]);
+    expect(streams[0].waiting_on_us).toEqual([expect.objectContaining({ thread_id: "new" })]);
+  });
+
+  it("does not match a renter across accounts, nor different renters", () => {
+    const { streams } = derive(
+      [
+        thread("a", { lead: "Kim Lee" }),
+        thread("b", { lead: "Kim Lee", account_key: "second", account_name: "Second" }),
+        thread("c", { lead: "Sam Roe" }),
+      ],
+      [
+        msg("a", "in", "2026-12-01T15:00:00Z"),
+        msg("a", "out", "2026-12-01T16:00:00Z"),
+        msg("b", "in", "2026-12-01T15:00:00Z"),
+        msg("c", "in", "2026-12-01T15:00:00Z"),
+      ],
+    );
+    const second = streams.find((s) => s.account_key === "second")!;
+    const sample = streams.find((s) => s.account_key === "sample")!;
+    expect(second.never_answered_leads).toEqual([expect.objectContaining({ thread_id: "b" })]);
+    expect(sample.never_answered_leads).toEqual([expect.objectContaining({ thread_id: "c" })]);
+  });
+
+  it("compares days when the renter's message shows only a date", () => {
+    const { streams } = derive(
+      [thread("main", { lead: "Kim Lee" }), thread("second", { lead: "Kim Lee" })],
+      [
+        msg("main", "in", "2026-12-01T15:00:00Z"),
+        // Placeholder noon; the reply that morning still answers it.
+        { ...msg("second", "in", "2026-12-02T17:00:00Z"), time_approx: true },
+        msg("main", "out", "2026-12-02T14:00:00Z"),
+      ],
+    );
+    expect(streams[0].never_answered_leads).toEqual([]);
+    expect(streams[0].waiting_on_us).toEqual([]);
+  });
+
   it("splits leads by address and unit, and keeps accounts apart", () => {
     const { days } = derive(
       [

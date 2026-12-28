@@ -263,7 +263,7 @@ export const KPI_SOURCES = [
   { key: "computed", label: "Computed by portal" },
 ] as const;
 export type KpiSource = (typeof KPI_SOURCES)[number]["key"];
-export const KPI_DEFAULT_SOURCE: KpiSource = "reported";
+export const KPI_DEFAULT_SOURCE: KpiSource = "computed";
 
 export const KpiFiltersSchema = z.object({
   source: z.enum(["reported", "computed"]).default(KPI_DEFAULT_SOURCE),
@@ -790,12 +790,16 @@ export function aggregateOverall(
 
 /**
  * The equally long window right before `bounds`, for "vs previous period"
- * deltas. Null when the range is open-ended (All time).
+ * deltas. Null when the range is open-ended (All time), or when that window
+ * reaches back before KPI_START_DAY: nothing was measured then, so a
+ * comparison would only show the start of tracking ("+6000%").
  */
 export function previousBounds(bounds: { from: string | null; to: string | null }) {
   if (!bounds.from || !bounds.to) return null;
   const len = Math.round((Date.parse(bounds.to) - Date.parse(bounds.from)) / 86_400_000) + 1;
-  return { from: addDaysISO(bounds.from, -len), to: addDaysISO(bounds.from, -1), days: len };
+  const from = addDaysISO(bounds.from, -len);
+  if (from < KPI_START_DAY) return null;
+  return { from, to: addDaysISO(bounds.from, -1), days: len };
 }
 
 export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
@@ -1038,11 +1042,12 @@ export const KPI_DICTIONARY = [
       {
         name: "Waiting on us",
         meaning:
-          "Threads where the renter wrote last and we haven't answered, with how many days each has waited. Rejected leads are left out. These are warm leads going cold. The list follows the chosen dates, by the day the renter last wrote; on All time it stops at 45 days.",
+          "Threads where the renter wrote last and we haven't answered, with how many days each has waited. Rejected leads are left out, and so are renters we already gave Vinny's number or answered in another conversation on the same account (computed numbers). These are warm leads going cold. The list follows the chosen dates, by the day the renter last wrote; on All time it stops at 45 days.",
       },
       {
         name: "Never answered",
-        meaning: "Leads received in the chosen dates who have had no reply from us at all. Rejected leads are left out.",
+        meaning:
+          "Leads received in the chosen dates who have had no reply from us at all. Rejected leads are left out, and so are renters we answered or handed over in another conversation on the same account (computed numbers).",
       },
       {
         name: "Leads per address",
