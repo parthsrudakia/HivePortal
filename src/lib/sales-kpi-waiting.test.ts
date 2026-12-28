@@ -85,12 +85,11 @@ describe("runSalesKpiWaiting", () => {
         chat("marcus", "Kenneth H.", 30),
       ],
     );
-    expect(await run(db)).toMatchObject({ waiting: 2, sent: true, telegram: true, email: true });
+    expect(await run(db)).toMatchObject({ waiting: 2, sent: true, telegram: true });
     expect(sent()).toContain("2 people waiting over a day for a reply");
     expect(sent()).toContain("- Catherine M., Erie Street, 2 days");
     expect(sent()).toContain("- Kenneth H., Erie Street, 1 day");
     expect(sent()).not.toMatch(/Fresh|Answered|Handed/);
-    expect(email).toHaveBeenCalledWith("ops@example.com", expect.any(String), sent());
   });
 
   it("counts people older than a week instead of naming them every day", async () => {
@@ -102,6 +101,17 @@ describe("runSalesKpiWaiting", () => {
     expect(sent()).toContain("1 person waiting over a day for a reply");
     expect(sent()).toContain("2 more have waited over a week");
     expect(sent()).not.toContain("Old One");
+  });
+
+  it("stops counting where the KPIs page does, at 45 days", async () => {
+    const later = new Date("2027-01-20T13:00:00Z");
+    const ago = (days: number) => 24 * days - (later.getTime() - NOW.getTime()) / 3_600_000;
+    const db = dbWith(
+      [account("bodhi", { activity_received_at: new Date(later.getTime() - 36_000_000).toISOString() })],
+      [chat("bodhi", "New N.", ago(2)), chat("bodhi", "Old One", ago(20)), chat("bodhi", "Gone G.", ago(50))],
+    );
+    await runSalesKpiWaiting(db.client() as never, later);
+    expect(sent()).toContain("1 more has waited over a week");
   });
 
   it("names a renter once when they wrote about several ads", async () => {
@@ -144,10 +154,24 @@ describe("runSalesKpiWaiting", () => {
     expect(telegram).not.toHaveBeenCalled();
   });
 
-  it("reports a failed email but still counts the Telegram message as sent", async () => {
+  it("goes to Telegram only: no email copy of the same list", async () => {
+    const db = dbWith([account("bodhi")], [chat("bodhi", "Catherine M.", 50)]);
+    expect(await run(db)).toMatchObject({ sent: true, telegram: true, email: false });
+    expect(email).not.toHaveBeenCalled();
+  });
+
+  it("emails the list when Telegram doesn't get through", async () => {
+    telegram.mockResolvedValue(false);
+    const db = dbWith([account("bodhi")], [chat("bodhi", "Catherine M.", 50)]);
+    expect(await run(db)).toMatchObject({ sent: true, telegram: false, email: true });
+    expect(email).toHaveBeenCalledWith("ops@example.com", "1 person waiting over a day for a reply", sent());
+  });
+
+  it("says so when neither gets through", async () => {
+    telegram.mockResolvedValue(false);
     email.mockResolvedValue({ ok: false, error: "down" });
     const db = dbWith([account("bodhi")], [chat("bodhi", "Catherine M.", 50)]);
-    expect(await run(db)).toMatchObject({ sent: true, telegram: true, email: false, error: "email: down" });
+    expect(await run(db)).toMatchObject({ sent: false, telegram: false, email: false, error: "email: down" });
   });
 });
 

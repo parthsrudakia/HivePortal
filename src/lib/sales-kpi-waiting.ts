@@ -1,8 +1,9 @@
 /**
  * Daily "who is waiting for a reply" list: every renter who wrote last more
- * than a day ago and has had no answer, by account, sent to the operators by
- * Telegram and by email. Run each morning by Vercel cron
- * (/api/cron/sales-kpi-waiting), after both agents' late-evening posts.
+ * than a day ago and has had no answer, by account, sent to the operators on
+ * Telegram, or by email when Telegram doesn't get through. Run each morning by
+ * Vercel cron (/api/cron/sales-kpi-waiting), after both agents' late-evening
+ * posts.
  *
  * Kept short on purpose, so it stays worth reading: only people who wrote in
  * the last WAITING_NAMED_DAYS are named, each once, MAX_NAMES an account;
@@ -17,7 +18,7 @@ import { REMINDER_TO } from "@/lib/lease-reminders";
 import { loadActivity } from "@/lib/sales-kpi-activity";
 import { deriveKpis, handoffPhones, renterKey } from "@/lib/sales-kpi-derive";
 import { QUIET_AFTER_HOURS } from "@/lib/sales-kpi-watch";
-import type { WaitingThread } from "@/lib/sales-kpis";
+import { WAITING_MAX_DAYS, type WaitingThread } from "@/lib/sales-kpis";
 import { notifyOperators } from "@/lib/telegram";
 
 /** A renter is on the list once they have waited this long. */
@@ -33,7 +34,7 @@ export type WaitingAccount = {
   /** When the account's chats last reached the portal. */
   asOf: string;
   people: { lead: string; address: string | null; days: number }[];
-  /** People waiting longer than WAITING_NAMED_DAYS. */
+  /** People waiting longer than WAITING_NAMED_DAYS, up to the KPIs page's own limit. */
   older: number;
 };
 
@@ -73,7 +74,7 @@ const headline = (accounts: WaitingAccount[]) => {
   return `${plural(n, "person", "people")} waiting over a day for a reply`;
 };
 
-/** The message, as plain text: the same words go to Telegram and email. */
+/** The message, as plain text: the same words whether it goes by Telegram or email. */
 export function waitingText(accounts: WaitingAccount[], siteUrl: string): string {
   const blocks = accounts.map((a) => {
     const more = a.people.length - MAX_NAMES;
@@ -120,7 +121,7 @@ export async function runSalesKpiWaiting(
       (s) => s.account_key === a.account_key && s.platform === a.platform && s.agent === a.agent,
     );
     const due = byRenter((stream?.waiting_on_us as WaitingThread[] | undefined) ?? []).filter(
-      (w) => w.days_waiting >= WAITING_MIN_DAYS,
+      (w) => w.days_waiting >= WAITING_MIN_DAYS && w.days_waiting <= WAITING_MAX_DAYS,
     );
     const named = due.filter((w) => w.days_waiting <= WAITING_NAMED_DAYS);
     if (named.length === 0) continue;
@@ -135,12 +136,13 @@ export async function runSalesKpiWaiting(
   if (waiting === 0) return { waiting: 0, sent: false };
 
   const text = waitingText(lists, (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, ""));
-  const telegram = await notifyOperators(text);
+  if (await notifyOperators(text)) return { waiting, sent: true, telegram: true, email: false };
+  // Telegram missed someone: the same list by email, so it isn't lost.
   const emailed = await sendSalesKpiWaitingList(process.env.SALES_KPI_ALERT_TO || REMINDER_TO, headline(lists), text);
   return {
     waiting,
-    sent: telegram || emailed.ok,
-    telegram,
+    sent: emailed.ok,
+    telegram: false,
     email: emailed.ok,
     ...(emailed.ok ? {} : { error: `email: ${emailed.error}` }),
   };
