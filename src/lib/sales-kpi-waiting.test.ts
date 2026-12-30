@@ -135,6 +135,12 @@ describe("runSalesKpiWaiting", () => {
     expect(sent()).toContain("and 3 more");
   });
 
+  it("still counts an account's older chats when only the other account has someone new", async () => {
+    const db = dbWith([account("bodhi"), account("marcus")], [chat("bodhi", "Old One", 24 * 9), chat("marcus", "New N.", 48)]);
+    expect(await run(db)).toMatchObject({ waiting: 1, sent: true });
+    expect(sent()).toMatch(/Bodhi \(chats up to .*\)\nNobody new\n1 more has waited over a week/);
+  });
+
   it("sends nothing when nobody new is waiting", async () => {
     const db = dbWith([account("bodhi")], [chat("bodhi", "Old One", 24 * 9)]);
     expect(await run(db)).toMatchObject({ waiting: 0, sent: false });

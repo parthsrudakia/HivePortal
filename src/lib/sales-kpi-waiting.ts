@@ -83,6 +83,7 @@ export function waitingText(accounts: WaitingAccount[], siteUrl: string): string
       ...a.people
         .slice(0, MAX_NAMES)
         .map((p) => `- ${[p.lead, p.address, plural(p.days, "day", "days")].filter(Boolean).join(", ")}`),
+      ...(a.people.length === 0 ? ["Nobody new"] : []),
       ...(more > 0 ? [`and ${more} more`] : []),
       ...(a.older > 0 ? [`${a.older} more ${a.older === 1 ? "has" : "have"} waited over a week`] : []),
     ].join("\n");
@@ -124,7 +125,7 @@ export async function runSalesKpiWaiting(
       (w) => w.days_waiting >= WAITING_MIN_DAYS && w.days_waiting <= WAITING_MAX_DAYS,
     );
     const named = due.filter((w) => w.days_waiting <= WAITING_NAMED_DAYS);
-    if (named.length === 0) continue;
+    if (due.length === 0) continue;
     lists.push({
       account: a.account_name,
       asOf,

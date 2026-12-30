@@ -1080,7 +1080,7 @@ export const KPI_DICTIONARY = [
       {
         name: "Waiting on us",
         meaning:
-          "Threads where the renter wrote last and we haven't answered, with how many days each has waited. Rejected leads are left out, and so are renters we already gave Vinny's number or answered in another conversation on the same account (computed numbers). These are warm leads going cold. The list follows the chosen dates, by the day the renter last wrote; on All time it stops at 45 days.",
+          "Threads where the renter wrote last and we haven't answered, with how many days each has waited. Rejected leads are left out, and so are renters we already gave Vinny's number or answered in another conversation on the same account, or who only signed off on our reply, like \"okay, thank you\" (computed numbers). These are warm leads going cold. The list follows the chosen dates, by the day the renter last wrote; on All time it stops at 45 days.",
       },
       {
         name: "Never answered",

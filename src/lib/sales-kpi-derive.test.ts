@@ -241,6 +241,50 @@ describe("deriveKpis", () => {
     expect(streams[0].waiting_on_us).toEqual([]);
   });
 
+  describe("a renter who only signed off", () => {
+    const waitingAfter = (...said: string[]) =>
+      (derive(
+        [thread("s", { account_name: "Bodhi" })],
+        [
+          msg("s", "in", "2026-12-01T15:00:00Z", "Is it free from February?"),
+          msg("s", "out", "2026-12-01T16:00:00Z", "Not yet, please check with me a month before your move-in date"),
+          ...said.map((body, i) => msg("s", "in", `2026-12-01T17:0${i}:00Z`, body)),
+        ],
+      ).streams[0].waiting_on_us as unknown[]).length === 1;
+
+    it.each([
+      "Okay ty",
+      "Got it thank you. I’ll get back to you!",
+      "Sounds good",
+      "Sounds good, thanks so much!",
+      "ok 👍",
+      "👍",
+      "Perfect, thank you Bodhi",
+      "No problem, have a great day",
+    ])("is not waiting on us: %s", (body) => expect(waitingAfter(body)).toBe(false));
+
+    it.each([
+      "Sounds good, when can I see it?",
+      "Yes that works, though I'll move out on 24th May",
+      "Thanks! I can do Saturday at 5",
+      "Okay I work at Vibe Credit Union, my Instagram is @fred",
+      "I am planning to stay for more than 6 months",
+      "Thank you, is there a deposit",
+      "That works",
+      "Yes",
+    ])("is still waiting on us: %s", (body) => expect(waitingAfter(body)).toBe(true));
+
+    it("is still waiting when an answer came just before the thanks", () => {
+      expect(waitingAfter("I can move in on Jan 1 and stay a year", "Thank you!")).toBe(true);
+    });
+
+    it("is still waiting when we never replied at all", () => {
+      const { streams } = derive([thread("n")], [msg("n", "in", "2026-12-01T15:00:00Z", "Thank you")]);
+      expect(streams[0].waiting_on_us).toHaveLength(1);
+      expect(streams[0].never_answered_leads).toHaveLength(1);
+    });
+  });
+
   it("counts a renter answered in another thread on the same account as answered", () => {
     const { days, streams } = derive(
       [thread("main", { lead: "Kim Lee" }), thread("second", { lead: "kim  LEE", address: "Other Ave" })],
