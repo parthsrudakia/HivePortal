@@ -22,6 +22,7 @@ import type { Database } from "@/lib/supabase/types";
 import { computeLedger } from "@/lib/rent";
 import { fetchLedgerSidecars, fetchTenantLedgers, tenantLedger } from "@/lib/rent-data";
 import { one } from "@/lib/relations";
+import { bankCoversTill } from "@/lib/bank-coverage";
 import { todayISO } from "@/lib/date";
 import { scheduleChargeNotice } from "@/lib/charge-notices";
 
@@ -76,18 +77,10 @@ export async function applyMonthlyLateFees(
   // leaves the month open for tomorrow.
   const graceDate = `${period}-0${GRACE_DAY}`;
   const coveredDate = `${period}-0${GRACE_DAY + 1}`;
-  const { data: newestBank, error: coverError } = await supabase
-    .from("reconciliation_statements")
-    .select("max_deposit_date")
-    .eq("source", "bank")
-    .not("max_deposit_date", "is", null)
-    .order("max_deposit_date", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const { till: coversTill, error: coverError } = await bankCoversTill(supabase);
   if (coverError) {
-    return { ran: false, error: coverError.message, period };
+    return { ran: false, error: coverError, period };
   }
-  const coversTill = newestBank?.max_deposit_date ?? null;
   if (!coversTill || coversTill < coveredDate) {
     return {
       ran: false,

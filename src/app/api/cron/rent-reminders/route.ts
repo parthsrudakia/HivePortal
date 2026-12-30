@@ -26,12 +26,19 @@
  * its own idempotency key ("YYYY-MM-02" / "YYYY-MM-04" in period_month), so it
  * sends once and never collides with the month-end row ("YYYY-MM").
  *
+ * A follow-up waits for the bank: payments only reach the ledger from an
+ * uploaded statement, so it goes out only when the newest one reaches yesterday.
+ * Otherwise everyone who paid since would be reminded. A held follow-up tells the
+ * operators on Telegram and tries once more the next day (the 3rd or 5th); after
+ * that it is dropped. The month-end reminder never waits.
+ *
  * Vercel cron schedules are UTC and can't express "last day of month" or follow
  * DST, so the route is scheduled daily at both 15:00 and 16:00 UTC (the two UTC
  * times that map to 11 AM ET across EDT/EST) and this handler gates on the
  * actual Eastern wall-clock: it only sends when it's 11 AM ET on the month's
- * last day, 2nd or 4th. Pass ?force=1 to bypass the date/time gate for manual
- * testing (month-end run by default; add ?period=YYYY-MM-02 for a follow-up).
+ * last day or a follow-up day. Pass ?force=1 to bypass the date/time gate and
+ * the bank check for manual testing (month-end run by default; add
+ * ?period=YYYY-MM-02 for a follow-up).
  */
 
 import { NextResponse, type NextRequest, after } from "next/server";
@@ -46,7 +53,9 @@ import {
   type BulkSendResult,
 } from "@/lib/email";
 import { sendBalanceText, sendSms } from "@/lib/sms";
-import { todayISO } from "@/lib/date";
+import { addDaysISO, todayISO } from "@/lib/date";
+import { bankCoversTill } from "@/lib/bank-coverage";
+import { notifyOperators } from "@/lib/telegram";
 import { computeLedger } from "@/lib/rent";
 import { fetchLedgerSidecars, fetchTenantLedgers, tenantLedger } from "@/lib/rent-data";
 import {
@@ -62,6 +71,21 @@ const MONTH_NAMES = [
 
 /** Days of the month that get a follow-up reminder to whoever still owes. */
 const FOLLOW_UP_DAYS = [2, 4];
+
+/** What the operators are told when a follow-up is held on `today`. */
+function heldText(today: string, coversTill: string | null, lastTry: boolean): string {
+  const short = (iso: string) => {
+    const [, m, d] = iso.split("-").map(Number);
+    return `${MONTH_NAMES[m - 1].slice(0, 3)} ${d}`;
+  };
+  const why = coversTill
+    ? `The last bank statement stops at ${short(coversTill)}, so anyone who paid after that would still look unpaid.`
+    : "No bank statement has been uploaded yet, so anyone who already paid would still look unpaid.";
+  const next = lastTry
+    ? "That was the last automatic one this month. Once a new statement is in, use the balance reminder buttons on the Rent Tracker."
+    : `Upload a new one that includes ${short(today)} before 11 AM ET tomorrow and they'll go out then.`;
+  return `Rent reminders are on hold. ${why}\n\n${next}`;
+}
 
 /** "2026-07" → "July 2026" */
 function periodLabel(period: string): string {
@@ -140,20 +164,25 @@ export async function GET(req: NextRequest) {
   }
 
   // Gate: only send at 11 AM ET on the last day of the month, the 2nd or the
-  // 4th (?force=1 skips the gate for manual testing and for our own
-  // continuation calls).
+  // 4th, or the day after those two for a follow-up that was held (?force=1
+  // skips the gate for manual testing and for our own continuation calls).
   const force = req.nextUrl.searchParams.get("force") === "1";
   const contCount = Number(req.nextUrl.searchParams.get("cont") ?? "0") || 0;
   let followUpDay: number | null = null;
+  let retry = false;
   if (!force) {
     const { year, month, day, hour } = easternParts();
     const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
     if (FOLLOW_UP_DAYS.includes(day)) followUpDay = day;
+    else if (FOLLOW_UP_DAYS.includes(day - 1)) {
+      followUpDay = day - 1;
+      retry = true;
+    }
     if (hour !== 11 || (day !== lastDay && followUpDay === null)) {
       return NextResponse.json({
         skipped: true,
         reason:
-          "only runs at 11 AM ET on the last day of the month, the 2nd and the 4th",
+          "only runs at 11 AM ET on the last day of the month, the 2nd and the 4th (or the day after, if held)",
       });
     }
   }
@@ -172,6 +201,34 @@ export async function GET(req: NextRequest) {
         ? `${todayMonth()}-${String(followUpDay).padStart(2, "0")}`
         : todayMonth();
   const followUp = period.length > 7;
+
+  if (followUpDay !== null) {
+    if (retry) {
+      // No row for the period means nobody got it: it was held yesterday.
+      const { data: gone, error: goneError } = await supabase
+        .from("rent_reminder_emails")
+        .select("tenancy_id")
+        .eq("period_month", period)
+        .limit(1);
+      if (goneError) {
+        return NextResponse.json({ error: goneError.message }, { status: 500 });
+      }
+      if (gone?.length) {
+        return NextResponse.json({ skipped: true, period, reason: "already went out yesterday" });
+      }
+    }
+    const day = todayISO();
+    const { till, error: coverError } = await bankCoversTill(supabase);
+    if (coverError) {
+      return NextResponse.json({ error: coverError }, { status: 500 });
+    }
+    if (!till || till < addDaysISO(day, -1)) {
+      const lastTry = retry && followUpDay === FOLLOW_UP_DAYS[FOLLOW_UP_DAYS.length - 1];
+      const told = await notifyOperators(heldText(day, till, lastTry));
+      return NextResponse.json({ held: true, period, coversTill: till, told });
+    }
+  }
+
   // Active tenancies whose tenant has an email and who have no move-out set
   // (a scheduled move-out, past or future, is filtered out per-row below).
   const { data: tenancies, error } = await supabase
