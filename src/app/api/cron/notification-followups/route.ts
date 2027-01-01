@@ -14,7 +14,9 @@
  *  10. listings bot safety net: post any inventory change / reminder the
  *      per-minute pg_cron missed (rooms also change with the date alone),
  *  11. text + email tomorrow's move-outs the "clear the fridge and big trash"
- *      notice.
+ *      notice,
+ *  12. on a rent-reminder day, ask for a new bank statement if the last one is
+ *      too old for the 11 AM run.
  */
 
 import { NextResponse, type NextRequest } from "next/server";
@@ -32,6 +34,8 @@ import { flushChargeNotices } from "@/lib/charge-notices";
 import { runMailboxHealthCheck } from "@/lib/mailbox-health";
 import { runListingsBot } from "@/lib/listings-bot/run";
 import { runMoveOutNotices } from "@/lib/move-out-notice";
+import { warnIfBankBehind } from "@/lib/rent-reminder-headsup";
+import { todayISO } from "@/lib/date";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -140,6 +144,11 @@ export async function GET(req: NextRequest) {
     error: e instanceof Error ? e.message : "move-out notices failed",
   }));
 
+  const bankHeadsUp = await warnIfBankBehind(supabase, todayISO()).catch((e) => ({
+    warned: false,
+    error: e instanceof Error ? e.message : "bank heads-up failed",
+  }));
+
   // Listings bot (Telegram group): normally driven by pg_cron within minutes
   // of a change. This daily pass also catches rooms that entered or left
   // inventory only because the date rolled over. Never throws.
@@ -147,6 +156,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     listingsBot,
+    bankHeadsUp,
     tenancyLifecycle,
     chargeNotices,
     signedAlerts,

@@ -1,8 +1,10 @@
 /**
  * Rent-reminder cron — fires at 11:00 AM Eastern on the LAST DAY of each month,
- * and again on the 2ND and 4TH (the follow-ups, see below).
+ * and again on the 2ND, 4TH, 8TH, 11TH and 15TH (the follow-ups, see below).
+ * The dates and the bank check live in lib/rent-reminder-schedule.ts.
  *
- * On the last day, tenants are split by their running ledger balance:
+ * On the last day, tenants are split by their running ledger balance. Anyone who
+ * has already paid next month's rent is left alone; the rest are:
  *  - CLEAN (nothing owed): the generic reminder, as bulk BCC blasts — one
  *    branded Outlook email for non-NY tenants, one unbranded Gmail for NY,
  *    everyone in BCC so they can't see each other.
@@ -18,25 +20,24 @@
  * (tenancy_id, period_month) row is the idempotency record for both channels
  * (sms_sent_at tracks the text separately).
  *
- * Follow-ups (2nd and 4th): by then this month's rent is on the ledger, so a
- * tenant who owes nothing has already paid and is left alone. Everyone who
- * still owes gets the generic reminder (same BCC blasts, same 1:1 text) — its
- * "by the 5th of this month" copy is exact on those days, while the month-end
- * balance email talks about next month and would be wrong. Each follow-up has
- * its own idempotency key ("YYYY-MM-02" / "YYYY-MM-04" in period_month), so it
- * sends once and never collides with the month-end row ("YYYY-MM").
+ * Follow-ups: by then this month's rent is on the ledger, so a tenant who owes
+ * nothing, or only a recent utility share, has already paid and is left alone.
+ * Whoever still owes gets the generic reminder up to the 5th (same BCC blasts,
+ * same 1:1 text, its "by the 5th of this month" is exact), and after that the
+ * same personal balance email and text as the Rent Tracker buttons. Each
+ * follow-up has its own idempotency key ("YYYY-MM-02" etc. in period_month), so
+ * it sends once and never collides with the month-end row ("YYYY-MM").
  *
- * A follow-up waits for the bank: payments only reach the ledger from an
- * uploaded statement, so it goes out only when the newest one reaches yesterday.
- * Otherwise everyone who paid since would be reminded. A held follow-up tells the
- * operators on Telegram and tries once more the next day (the 3rd or 5th); after
- * that it is dropped. The month-end reminder never waits.
+ * Every run waits for the bank: payments only reach the ledger from an uploaded
+ * statement, so nobody is contacted until the newest one reaches yesterday.
+ * A held run tells the operators on Telegram, and a held follow-up tries once
+ * more the next day.
  *
  * Vercel cron schedules are UTC and can't express "last day of month" or follow
  * DST, so the route is scheduled daily at both 15:00 and 16:00 UTC (the two UTC
  * times that map to 11 AM ET across EDT/EST) and this handler gates on the
- * actual Eastern wall-clock: it only sends when it's 11 AM ET on the month's
- * last day or a follow-up day. Pass ?force=1 to bypass the date/time gate and
+ * actual Eastern wall-clock: it only sends when it's 11 AM ET on one of its
+ * days. Pass ?force=1 to bypass the date/time gate and
  * the bank check for manual testing (month-end run by default; add
  * ?period=YYYY-MM-02 for a follow-up).
  */
@@ -48,12 +49,23 @@ import {
   sendRentReminderGmailBulk,
   sendMonthEndBalanceReminderOutlook,
   sendMonthEndBalanceReminderGmail,
+  sendBalanceReminderOutlook,
+  sendBalanceReminderGmail,
   monthEndBalanceText,
+  balanceReminderText,
   REMINDER_TEXT,
   type BulkSendResult,
 } from "@/lib/email";
 import { sendBalanceText, sendSms } from "@/lib/sms";
-import { addDaysISO, todayISO } from "@/lib/date";
+import { todayISO } from "@/lib/date";
+import {
+  bankIsCurrent,
+  DUE_DAY,
+  heldText,
+  reminderRunOn,
+  type ReminderRun,
+} from "@/lib/rent-reminder-schedule";
+import { owesOnlyUtilities } from "@/lib/utility-only";
 import { bankCoversTill } from "@/lib/bank-coverage";
 import { notifyOperators } from "@/lib/telegram";
 import { computeLedger } from "@/lib/rent";
@@ -68,24 +80,6 @@ const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
-
-/** Days of the month that get a follow-up reminder to whoever still owes. */
-const FOLLOW_UP_DAYS = [2, 4];
-
-/** What the operators are told when a follow-up is held on `today`. */
-function heldText(today: string, coversTill: string | null, lastTry: boolean): string {
-  const short = (iso: string) => {
-    const [, m, d] = iso.split("-").map(Number);
-    return `${MONTH_NAMES[m - 1].slice(0, 3)} ${d}`;
-  };
-  const why = coversTill
-    ? `The last bank statement stops at ${short(coversTill)}, so anyone who paid after that would still look unpaid.`
-    : "No bank statement has been uploaded yet, so anyone who already paid would still look unpaid.";
-  const next = lastTry
-    ? "That was the last automatic one this month. Once a new statement is in, use the balance reminder buttons on the Rent Tracker."
-    : `Upload a new one that includes ${short(today)} before 11 AM ET tomorrow and they'll go out then.`;
-  return `Rent reminders are on hold. ${why}\n\n${next}`;
-}
 
 /** "2026-07" → "July 2026" */
 function periodLabel(period: string): string {
@@ -121,33 +115,41 @@ function admin() {
   });
 }
 
+/** "2026-12" → "2027-01-01" */
+function firstOfNextMonth(period: string): string {
+  const [y, m] = period.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+}
+
 function todayMonth(): string {
   return todayISO().slice(0, 7);
 }
 
-// Current Eastern-time parts (DST-aware via the IANA zone), used to gate the
-// send to 11 AM ET on the last day of the month.
-function easternParts(): { year: number; month: number; day: number; hour: number } {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "America/New_York",
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "numeric",
-      hour12: false,
-    })
-      .formatToParts(new Date())
-      .map((p) => [p.type, p.value]),
-  );
+/** The current hour in Eastern Time (DST-aware), 0 to 23. */
+function easternHour(): number {
+  const hour = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    hour: "numeric",
+    hour12: false,
+  }).format(new Date());
   // hour12:false renders midnight as "24"; normalize to 0.
-  const hour = Number(parts.hour) % 24;
-  return {
-    year: Number(parts.year),
-    month: Number(parts.month),
-    day: Number(parts.day),
-    hour,
-  };
+  return Number(hour) % 24;
+}
+
+/**
+ * Where a run calls itself to continue. Vercel starts crons on a *.vercel.app
+ * address that needs a Vercel login, so calling that one back is turned away
+ * and the rest of the texts never go out. Production uses the portal's public
+ * address instead.
+ */
+function continuationOrigin(req: NextRequest): string {
+  if (process.env.VERCEL_ENV === "production") {
+    const site = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+    if (site) return site;
+    const domain = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+    if (domain) return `https://${domain}`;
+  }
+  return req.nextUrl.origin;
 }
 
 export async function GET(req: NextRequest) {
@@ -163,33 +165,26 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  // Gate: only send at 11 AM ET on the last day of the month, the 2nd or the
-  // 4th, or the day after those two for a follow-up that was held (?force=1
-  // skips the gate for manual testing and for our own continuation calls).
+  // Gate: only send at 11 AM ET on a reminder day, or the day after one that
+  // was held (?force=1 skips the gate for manual testing and for our own
+  // continuation calls).
   const force = req.nextUrl.searchParams.get("force") === "1";
   const contCount = Number(req.nextUrl.searchParams.get("cont") ?? "0") || 0;
-  let followUpDay: number | null = null;
-  let retry = false;
+  let run: ReminderRun | null = null;
   if (!force) {
-    const { year, month, day, hour } = easternParts();
-    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    if (FOLLOW_UP_DAYS.includes(day)) followUpDay = day;
-    else if (FOLLOW_UP_DAYS.includes(day - 1)) {
-      followUpDay = day - 1;
-      retry = true;
-    }
-    if (hour !== 11 || (day !== lastDay && followUpDay === null)) {
+    run = reminderRunOn(todayISO());
+    if (!run || easternHour() !== 11) {
       return NextResponse.json({
         skipped: true,
         reason:
-          "only runs at 11 AM ET on the last day of the month, the 2nd and the 4th (or the day after, if held)",
+          "only runs at 11 AM ET on the last day of the month, the 2nd, 4th, 8th, 11th and 15th (or the day after, if held)",
       });
     }
   }
 
   const supabase = admin();
   // period is the idempotency key on rent_reminder_emails: "YYYY-MM" for the
-  // month-end run, "YYYY-MM-02" / "YYYY-MM-04" for a follow-up. A manual
+  // month-end run, "YYYY-MM-02" etc. for a follow-up. A manual
   // ?period= override is honoured only under ?force=1 (e.g. to backfill a run
   // that timed out, and how a continuation stays on its run's key); a day
   // suffix on it selects the follow-up behaviour.
@@ -197,13 +192,15 @@ export async function GET(req: NextRequest) {
   const period =
     force && periodParam && /^\d{4}-\d{2}(-\d{2})?$/.test(periodParam)
       ? periodParam
-      : followUpDay !== null
-        ? `${todayMonth()}-${String(followUpDay).padStart(2, "0")}`
+      : run && run.followUpDay !== null
+        ? `${todayMonth()}-${String(run.followUpDay).padStart(2, "0")}`
         : todayMonth();
   const followUp = period.length > 7;
+  // "Due by the 5th" stops being true after the 5th: ask for the balance.
+  const pastDue = followUp && Number(period.slice(8)) > DUE_DAY;
 
-  if (followUpDay !== null) {
-    if (retry) {
+  if (run) {
+    if (run.retry) {
       // No row for the period means nobody got it: it was held yesterday.
       const { data: gone, error: goneError } = await supabase
         .from("rent_reminder_emails")
@@ -217,14 +214,12 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ skipped: true, period, reason: "already went out yesterday" });
       }
     }
-    const day = todayISO();
     const { till, error: coverError } = await bankCoversTill(supabase);
     if (coverError) {
       return NextResponse.json({ error: coverError }, { status: 500 });
     }
-    if (!till || till < addDaysISO(day, -1)) {
-      const lastTry = retry && followUpDay === FOLLOW_UP_DAYS[FOLLOW_UP_DAYS.length - 1];
-      const told = await notifyOperators(heldText(day, till, lastTry));
+    if (!bankIsCurrent(till, todayISO())) {
+      const told = await notifyOperators(heldText(todayISO(), till, run));
       return NextResponse.json({ held: true, period, coversTill: till, told });
     }
   }
@@ -298,11 +293,15 @@ export async function GET(req: NextRequest) {
 
   // Ledger sidecars for the balance split: tenants owing at month end get the
   // personal balance email instead of the generic blast.
-  const [{ charges, allocations, rentChanges }, tl] = await Promise.all([
+  const today = todayISO();
+  // Month end asks for next month's rent, so "paid" there means paid up once
+  // that rent is charged, on the 1st.
+  const paidAsOf = followUp ? today : firstOfNextMonth(period);
+  const [{ charges, allocations, rentChanges }, tl, paidTl] = await Promise.all([
     fetchLedgerSidecars(supabase),
     fetchTenantLedgers(supabase),
+    followUp ? null : fetchTenantLedgers(supabase, paidAsOf),
   ]);
-  const today = todayISO();
 
   // Eligible = active tenant with an email and no move-out scheduled. A set
   // move_out_date (past or future) drops them from the general reminder; balance
@@ -315,6 +314,7 @@ export async function GET(req: NextRequest) {
     name: string | null;
     isNY: boolean;
     balance: number;
+    lateFee: boolean;
     row: Row;
   };
   let skipped = 0;
@@ -328,16 +328,26 @@ export async function GET(req: NextRequest) {
       continue;
     }
     // Tenant-wide: one ledger per tenant across every room they've had.
-    const { netBalance } = tenantLedger(tl, row.tenant_id, () =>
-      computeLedger(
-        row,
-        row.payments ?? [],
-        charges.get(row.id) ?? [],
-        allocations.get(row.id) ?? [],
-        today,
-        rentChanges.get(row.id) ?? [],
-      ),
-    );
+    const balanceOn = (ledgers: typeof tl, asOf: string) =>
+      tenantLedger(ledgers, row.tenant_id, () =>
+        computeLedger(
+          row,
+          row.payments ?? [],
+          charges.get(row.id) ?? [],
+          allocations.get(row.id) ?? [],
+          asOf,
+          rentChanges.get(row.id) ?? [],
+        ),
+      ).netBalance;
+    const netBalance = balanceOn(tl, today);
+    // Already paid: owes nothing, or only a recent utility share, which its own
+    // notice has asked for.
+    const stillDue = paidTl ? balanceOn(paidTl, paidAsOf) : netBalance;
+    const allCharges = tl.inputs.get(row.tenant_id)?.flatMap((i) => i.charges) ?? charges.get(row.id) ?? [];
+    if (stillDue <= 0.005 || owesOnlyUtilities(stillDue, allCharges, paidAsOf.slice(0, 7))) {
+      skipped++;
+      continue;
+    }
     eligible.push({
       tenancyId: row.id,
       tenantId: row.tenant_id,
@@ -346,24 +356,32 @@ export async function GET(req: NextRequest) {
       name: tenant?.full_name ?? null,
       isNY: isNewYork(row),
       balance: netBalance,
+      // With this month's late fee posted, "avoid a late fee" would be a false
+      // promise; the balance reminder says it's included instead.
+      lateFee: allCharges.some(
+        (c) =>
+          c.kind === "late_fee" &&
+          (c.charged_on ?? "") >= `${today.slice(0, 7)}-01` &&
+          (c.charged_on ?? "") <= today,
+      ),
       row,
     });
   }
   const clean = eligible.filter((e) => e.balance <= 0.005);
   const owing = eligible.filter((e) => e.balance > 0.005);
   // Month end: clean tenants get the generic blast, owing ones the personal
-  // balance email, and everyone a text. Follow-up: only whoever still owes is
-  // contacted, with the generic reminder on both channels.
-  const blastGroup = followUp ? owing : clean;
-  const personalGroup = followUp ? [] : owing;
+  // balance email, and everyone a text. Follow-up: whoever still owes gets the
+  // generic reminder until the 5th, and their balance after it.
+  const blastGroup = followUp ? (pastDue ? [] : owing) : clean;
+  const personalGroup = followUp && !pastDue ? [] : owing;
   const textGroup = followUp ? owing : eligible;
-  if (followUp) skipped += clean.length;
 
   let sent = 0;
   let queued = 0;
   let failed = 0;
   let texted = 0;
-  let remaining = 0;
+  // Tenancies this call ran out of time for.
+  const left = new Set<string>();
   const errors: Array<{ tenancy_id: string; error: string }> = [];
 
   // --- Email phase A (generic reminder): two bulk BCC blasts -----------------
@@ -443,7 +461,7 @@ export async function GET(req: NextRequest) {
     await markRows(reservedNY, r);
   }
 
-  // --- Email phase B (owing tenants): personal month-end balance emails -----
+  // --- Email phase B (owing tenants): personal balance emails ---------------
   // One per tenant (mini ledger differs per account), so this is serial and
   // time-budgeted like SMS. Each send is individually reserved via the same
   // (tenancy, period) row, so continuations never double-email anyone.
@@ -453,7 +471,7 @@ export async function GET(req: NextRequest) {
   for (const e of personalGroup) {
     if (alreadyEmailed.has(e.tenancyId)) continue;
     if (Date.now() - startedAt > BUDGET_MS) {
-      remaining++;
+      left.add(e.tenancyId);
       continue;
     }
     const { data: ins } = await supabase
@@ -489,16 +507,16 @@ export async function GET(req: NextRequest) {
       console.error("[rent-reminders] balance breakdown failed:", err);
     }
 
-    const r = e.isNY
-      ? await sendMonthEndBalanceReminderGmail(
+    const r = pastDue
+      ? await (e.isNY ? sendBalanceReminderGmail : sendBalanceReminderOutlook)(
           e.email,
           e.balance,
           monthLabelStr,
-          nextMonthStr,
           detail,
+          e.lateFee,
           e.name,
         )
-      : await sendMonthEndBalanceReminderOutlook(
+      : await (e.isNY ? sendMonthEndBalanceReminderGmail : sendMonthEndBalanceReminderOutlook)(
           e.email,
           e.balance,
           monthLabelStr,
@@ -532,22 +550,24 @@ export async function GET(req: NextRequest) {
   // left when the budget runs out is handed to a fresh invocation below.
   // Owing tenants get the balance wording, matching their email, in a group
   // thread with the operator (Vineet); everyone else gets a 1:1 reminder. On a
-  // follow-up the text is the generic 1:1 reminder, matching that email.
-  const owingBalance = new Map(
-    personalGroup.map((e) => [e.tenancyId, e.balance]),
-  );
+  // follow-up up to the 5th the text is the generic one, matching that email.
+  const getsBalance = new Set(personalGroup.map((e) => e.tenancyId));
   for (const e of textGroup) {
     if (!e.phone || alreadyTexted.has(e.tenancyId)) continue;
     if (Date.now() - startedAt > BUDGET_MS) {
-      remaining++;
+      left.add(e.tenancyId);
       continue;
     }
-    const balance = owingBalance.get(e.tenancyId);
-    const smsMeta = { type: "rent_reminder" as const, context: e.email };
-    const smsRes =
-      balance !== undefined
-        ? await sendBalanceText(e.phone, monthEndBalanceText(balance, e.name), smsMeta)
-        : await sendSms(e.phone, REMINDER_TEXT, smsMeta);
+    const smsMeta = { type: pastDue ? ("rent_balance" as const) : ("rent_reminder" as const), context: e.email };
+    const smsRes = getsBalance.has(e.tenancyId)
+      ? await sendBalanceText(
+          e.phone,
+          pastDue
+            ? balanceReminderText(e.balance, monthLabelStr, e.lateFee, e.name)
+            : monthEndBalanceText(e.balance, e.name),
+          smsMeta,
+        )
+      : await sendSms(e.phone, REMINDER_TEXT, smsMeta);
     if (smsRes.ok) {
       texted++;
       await supabase
@@ -564,8 +584,9 @@ export async function GET(req: NextRequest) {
   // the date gate, and period is pinned so every chunk shares one idempotency
   // key even if the chain crosses a month/day boundary.
   let continued = false;
+  const remaining = left.size;
   if (remaining > 0 && contCount < MAX_CONTINUATIONS) {
-    const next = new URL(req.nextUrl.pathname, req.nextUrl.origin);
+    const next = new URL(req.nextUrl.pathname, continuationOrigin(req));
     next.searchParams.set("force", "1");
     next.searchParams.set("period", period);
     next.searchParams.set("cont", String(contCount + 1));
@@ -574,12 +595,20 @@ export async function GET(req: NextRequest) {
       : {};
     continued = true;
     after(async () => {
+      let problem: string | null = null;
       try {
-        await fetch(next.toString(), { headers });
-      } catch {
-        // Best-effort; a missed continuation just leaves rows for the next
-        // scheduled run or a manual re-trigger to finish.
+        // A redirect means a login page answered instead of this route.
+        const res = await fetch(next.toString(), { headers, redirect: "manual" });
+        if (!res.ok) problem = `status ${res.status}`;
+      } catch (err) {
+        problem = err instanceof Error ? err.message : "no answer";
       }
+      if (!problem) return;
+      console.error("[rent-reminders] continuation failed:", problem);
+      const who = remaining === 1 ? "1 person still hasn't had their" : `${remaining} people still haven't had their`;
+      await notifyOperators(
+        `Rent reminders stopped partway today. ${who} text or email. Use the balance reminder buttons on the Rent Tracker for them.`,
+      );
     });
   }
 
