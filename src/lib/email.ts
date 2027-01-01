@@ -1521,3 +1521,12 @@ The KPIs page will show a gap until the agent posts again. Check that its daily 
     { type: "sales_kpi_alert", context: names },
   );
 }
+
+/** The daily list of renters waiting for a reply (see sales-kpi-waiting.ts). Plain on purpose: it is read on a phone. */
+export async function sendSalesKpiWaitingList(to: string, subject: string, text: string): Promise<SendResult> {
+  const html = `<div style="margin:0; padding:20px 12px; font-family:'DM Sans',Arial,Helvetica,sans-serif; font-size:15px; line-height:1.6; color:#1a1a18;">${escapeHtml(text).replace(/\n/g, "<br>")}</div>`;
+  return sendViaResend(
+    { to, from: resendFrom(), replyTo: process.env.RESEND_REPLY_TO, subject, text, html },
+    { type: "sales_kpi_waiting", context: subject },
+  );
+}

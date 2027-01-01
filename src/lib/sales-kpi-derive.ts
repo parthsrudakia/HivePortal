@@ -22,7 +22,8 @@
  *   never answered  no non-automatic message from us at all
  *   waiting on us   the renter wrote last, and we have not yet given them
  *                   Vinny's number (a "thanks" after the handoff is not a
- *                   question for us)
+ *                   question for us), nor did they only sign off on our
+ *                   reply ("okay, thank you", see isSignOff)
  * Handoff, rejected, followed up and never answered belong to the day the
  * lead arrived, so a lead from Monday handed over on Wednesday raises
  * Monday's count. Rejected leads are left out of followed up, never answered
@@ -153,6 +154,42 @@ export function mentionsPhone(body: string, phones: string[]): boolean {
   return phones.some((p) => digits.includes(p));
 }
 
+/** Closing phrases, written without apostrophes or punctuation. */
+const SIGN_OFFS = [
+  "i will get back to you", "ill get back to you", "i will let you know", "ill let you know",
+  "i will reach out", "ill reach out", "i will keep you posted", "ill keep you posted",
+  "have a good day", "have a great day", "have a nice day", "have a good one", "have a great one",
+  "have a good evening", "have a great evening", "have a good weekend", "have a great weekend",
+  "talk soon", "speak soon", "take care", "you too", "happy holidays",
+  "sounds good", "sounds great", "sounds perfect", "got it", "no problem", "no worries", "will do",
+  "appreciate it", "appreciate that", "understood", "noted",
+  "thank you", "thank u", "thanks", "thx", "tysm", "ty",
+  "all right", "alright", "okay", "ok", "kk", "k", "great", "perfect", "awesome", "cool", "cheers",
+].sort((a, b) => b.length - a.length);
+
+/** Words that add nothing next to a closing phrase: "thanks so much for the quick reply". */
+const FILLER = new Set(
+  "a again all and best for get help hey hi i info information is it lot much quick really reply response so that the then this very your".split(" "),
+);
+
+/**
+ * Whether a message only closes the conversation: closing phrases and nothing
+ * else. Strict on purpose: a question mark or any other word means there may be
+ * something to answer, so the renter keeps waiting on us.
+ */
+export function isSignOff(body: string, accountName = ""): boolean {
+  if (body.includes("?")) return false;
+  const plain = (t: string) =>
+    t.normalize("NFKD").replace(/[\p{M}'\u2018\u2019]/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const text = plain(body);
+  if (!text) return /\p{Extended_Pictographic}/u.test(body);
+  let rest = ` ${text} `;
+  for (const phrase of SIGN_OFFS) rest = rest.replaceAll(` ${phrase} `, "  ");
+  if (rest === ` ${text} `) return false;
+  const ourName = new Set(plain(accountName).split(" "));
+  return rest.split(" ").every((w) => !w || FILLER.has(w) || ourName.has(w));
+}
+
 type Facts = {
   thread: ActivityThread;
   day: string;
@@ -165,7 +202,7 @@ type Facts = {
   handoff: boolean;
   rejected: boolean;
   followedUp: boolean;
-  /** Set when the renter wrote last and has not been handed off. */
+  /** Set when the renter wrote last, has not been handed off and did not just sign off. */
   waitingSince: number | null;
   /** The renter's last message showed only a date. */
   waitingApprox: boolean;
@@ -199,7 +236,10 @@ function factsOf(thread: ActivityThread, msgs: ActivityMessage[], phones: string
   }
   const last = real.at(-1)!;
   const handoff = ours.some((m) => mentionsPhone(m.body, phones));
-  const waiting = last.direction === "in" && !handoff;
+  // Everything they wrote since our last reply: an answer followed by "thanks" still needs us.
+  const sinceUs = real.slice(real.findLastIndex((m) => m.direction === "out") + 1);
+  const signedOff = ours.length > 0 && sinceUs.every((m) => isSignOff(m.body, thread.account_name));
+  const waiting = last.direction === "in" && !handoff && !signedOff;
   return {
     thread,
     day,
@@ -217,7 +257,7 @@ function factsOf(thread: ActivityThread, msgs: ActivityMessage[], phones: string
 }
 
 /** The renter as one person across their threads: case, spacing and accents ignored. */
-const renterKey = (lead: string) =>
+export const renterKey = (lead: string) =>
   lead
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")

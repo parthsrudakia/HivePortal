@@ -11,9 +11,11 @@ import {
   TREND_WINDOW_DAYS,
   aggregateByAccount,
   aggregateOverall,
+  COMPARED_COUNTS,
   filtersFromParams,
   hasKpiParams,
   inventoryResolver,
+  kpiMismatches,
   normalizeFilters,
   parseList,
   previousBounds,
@@ -293,14 +295,6 @@ function DayTable({ a }: { a: AccountKpis }) {
 /** One account's days as counted by its agent and as derived by the portal. */
 type Compare = { reported: DailyPoint[]; computed: DailyPoint[] };
 
-const COMPARED = [
-  { key: "leads", label: "Leads" },
-  { key: "replies", label: "Replies" },
-  { key: "handoffs", label: "Handed over" },
-  { key: "rejected", label: "Rejected" },
-  { key: "neverAnswered", label: "Never answered" },
-] as const;
-
 /**
  * Day by day, the agent's own count beside the portal's count from raw
  * activity. A cell that differs is marked; a day only one side has shows a
@@ -312,7 +306,7 @@ function CompareTable({ c }: { c: Compare }) {
   const days = [...new Set([...rep.keys(), ...com.keys()])].sort().reverse();
   if (days.length === 0) return <p className="text-sm text-muted">No days in this range.</p>;
   const differing = days.filter((day) =>
-    COMPARED.some((k) => (rep.get(day)?.[k.key] ?? null) !== (com.get(day)?.[k.key] ?? null)),
+    COMPARED_COUNTS.some((k) => (rep.get(day)?.[k.key] ?? null) !== (com.get(day)?.[k.key] ?? null)),
   ).length;
   const cell = "px-2 py-1 text-right tabular-nums";
   return (
@@ -332,7 +326,7 @@ function CompareTable({ c }: { c: Compare }) {
           <thead className="sticky top-0 bg-white text-[11px] uppercase tracking-wide text-muted">
             <tr>
               <th className="px-2 py-1 text-left font-medium">Day</th>
-              {COMPARED.map((k) => (
+              {COMPARED_COUNTS.map((k) => (
                 <th key={k.key} className={`${cell} font-medium`}>
                   {k.label}
                 </th>
@@ -343,7 +337,7 @@ function CompareTable({ c }: { c: Compare }) {
             {days.map((day) => (
               <tr key={day} className="border-t border-stone/30">
                 <td className="whitespace-nowrap px-2 py-1 text-ink">{fmtDayLong(day)}</td>
-                {COMPARED.map((k) => {
+                {COMPARED_COUNTS.map((k) => {
                   const r = rep.get(day)?.[k.key] ?? null;
                   const p = com.get(day)?.[k.key] ?? null;
                   const same = r === p;
@@ -565,6 +559,7 @@ function AccountCard({
     .filter(Boolean)
     .join(" · ");
   const unitCount = a.units.length > 0 ? a.units.length : a.leadsByAddress.length;
+  const mismatches = compare ? kpiMismatches(compare.reported, compare.computed) : [];
 
   return (
     <section className={`${CARD} p-6 sm:p-7 ${overall ? "ring-2 ring-accent/50" : ""}`}>
@@ -580,6 +575,15 @@ function AccountCard({
           {a.lastReceivedAt && <> · updated {fmtUpdated(a.lastReceivedAt)}</>}
         </p>
       </header>
+      {mismatches.length > 0 && (
+        <p className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800 ring-1 ring-red-200">
+          {a.agents.join(", ") || "The agent"}&apos;s own numbers don&apos;t match its chats:{" "}
+          {mismatches
+            .map((m) => `${m.label.toLowerCase()} ${m.reported} by its count, ${m.computed} in the chats`)
+            .join("; ")}
+          . Go by &ldquo;Computed by portal&rdquo;.
+        </p>
+      )}
 
       {/* Every KPI, four to a row. Each figure carries a left rule; the first column's is clipped away. */}
       <div className="mt-6 overflow-hidden">

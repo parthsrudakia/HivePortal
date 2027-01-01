@@ -13,6 +13,10 @@
       "schedule": "0 13 * * *"
     },
     {
+      "path": "/api/cron/sales-kpi-waiting",
+      "schedule": "0 13 * * *"
+    },
+    {
       "path": "/api/cron/cleaner-changes",
       "schedule": "0 1 * * *"
     }
