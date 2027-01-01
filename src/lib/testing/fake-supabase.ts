@@ -58,6 +58,7 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null }> {
   private sort: { col: string; asc: boolean } | null = null;
   private max: number | null = null;
   private skip = 0;
+  private skipOn: string[] | null = null;
 
   constructor(
     private db: FakeDb,
@@ -73,6 +74,11 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null }> {
     this.op = "insert";
     this.values = values;
     return this;
+  }
+  /** Only `ignoreDuplicates` upserts: a row matching one on every `onConflict` column is left out. */
+  upsert(values: FakeRow | FakeRow[], opts: { onConflict: string; ignoreDuplicates: true }) {
+    this.skipOn = opts.onConflict.split(",");
+    return this.insert(values);
   }
   update(values: FakeRow) {
     this.op = "update";
@@ -160,7 +166,9 @@ class Query implements PromiseLike<{ data: unknown; error: DbError | null }> {
     }
     let out: FakeRow[];
     if (this.op === "insert") {
-      const list = Array.isArray(this.values) ? this.values : [this.values];
+      const given = Array.isArray(this.values) ? this.values : [this.values];
+      const on = this.skipOn;
+      const list = on ? given.filter((v) => !rows.some((r) => on.every((c) => r[c] === v[c]))) : given;
       out = list.map((v) => ({ id: randomUUID(), created_at: new Date().toISOString(), ...v }));
       // Unique indexes, like the real table's (e.g. application_invites.token).
       for (const row of out) {

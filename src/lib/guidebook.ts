@@ -373,14 +373,22 @@ Texts go out via Zoom Phone — **US/Canada numbers only**; a foreign number is 
 |---|---|
 | ~8–9 AM | The daily ops pass: tenancy activations and move-outs, email-queue drain, lease-ending reminders, cleaning cadence roll-forward, board deadline digests and recurring rollover, automatic late fees (on/after the 7th), duplicate-agreement cleanup, signed-agreement alert retries |
 | 11 AM, last day of month | Monthly rent reminders (email + text) |
+| 11 AM, 2nd, 4th, 8th, 11th and 15th | Follow-up rent reminders to whoever still owes |
 | ~8–9 PM | Cleaner schedule-change notices (one combined notice per cleaner per week) |
 
 ### Monthly rent reminders (last day of month, 11 AM ET)
 Every active, unpaused, started tenancy with an email and **no move-out date at all** gets exactly one reminder per month (a per-tenant-per-month record makes double-sends impossible):
 
+- **Tenants who already paid next month's rent** are left alone.
 - **Paid-up tenants** (balance at zero) get the generic "Rent Reminder" as a group BCC: rent is due, pay by the 5th to avoid a $50 late fee, ignore if already paid. NY via Gmail, everyone else via Outlook.
 - **Tenants with a balance** instead get a personal email — "Rent reminder — please include your $X balance" — with a mini ledger breaking the balance down line by line (including links to any utility statements behind it), asking for next month's rent plus the balance together by the 5th.
 - **Texts**: every eligible tenant with a US/Canada phone also gets an SMS — the generic wording for paid-up tenants, a short "please include your $X balance along with your rent by the 5th" for those owing.
+
+### Follow-up rent reminders (2nd, 4th, 8th, 11th and 15th, 11 AM ET)
+Whoever still owes gets an email and a text. On the 2nd and 4th it is the generic "rent is due by the 5th"; from the 8th on it is their balance, the same message as the buttons below. Anyone at zero, or who only owes a recent utility share, is left alone.
+
+### Rent reminders wait for the bank statement
+Payments only reach the ledger from an uploaded bank statement, so **every automatic rent reminder, month end included, waits until the newest statement reaches the day before**. If it doesn't, nobody is contacted and the operators get a Telegram message saying where the statement stops. On a reminder day they are also told at about 8 AM, while there is still time to upload one. A held follow-up tries once more at 11 AM the next day; after that, the next one is on the next date. A payment still sitting in Unassigned doesn't count as paid.
 
 ### Balance reminders (manual)
 The **Email balance reminders** / **Text balance reminders** buttons on the Rent Tracker (or asking the assistant, which must confirm the channel first) send "Rent balance due — (Month YYYY)" to every active, started, unpaused tenant owing more than a cent whose move-out date hasn't passed, personalized with the balance breakdown. Tenants without an email are skipped on both channels. Once a late fee is on the account, the wording switches from "avoid a $50 late fee" to "a $50 late fee has already been applied and is included." The page shows when this last ran. Note: pressing it twice sends twice — there's no monthly dedupe on the manual buttons.

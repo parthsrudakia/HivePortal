@@ -4,9 +4,8 @@
  * Policy (from August 2026 on): a tenant still owing more than $200 on
  * their running ledger balance after the end of the 6th gets one $50 late
  * fee for the month. New York units are exempt, as are tenants in their
- * move-in month and utilities-only balances — a balance similar (within
- * UTILITY_ONLY_TOLERANCE) to the utility charges posted this month and/or
- * last month means rent is paid and only a utility share is pending.
+ * move-in month and utilities-only balances (lib/utility-only.ts): rent is
+ * paid and only a utility share is pending.
  * Runs from the daily ops cron — the date gate below makes it fire on the
  * first invocation on/after the 7th (Eastern) once the newest uploaded bank
  * statement reaches the 7th (so all of the 6th is in), and a rent_reminder_batches
@@ -22,6 +21,8 @@ import type { Database } from "@/lib/supabase/types";
 import { computeLedger } from "@/lib/rent";
 import { fetchLedgerSidecars, fetchTenantLedgers, tenantLedger } from "@/lib/rent-data";
 import { one } from "@/lib/relations";
+import { bankCoversTill } from "@/lib/bank-coverage";
+import { owesOnlyUtilities } from "@/lib/utility-only";
 import { todayISO } from "@/lib/date";
 import { scheduleChargeNotice } from "@/lib/charge-notices";
 
@@ -35,12 +36,6 @@ const LATE_FEE_AMOUNT = 50;
 
 /** The fee applies only when MORE than this is owed. */
 const MIN_OWED = 200;
-
-/** How close ($) a balance must be to the recent utility charges to count
-    as "just utilities pending". Similar, not exact — credits and rounding
-    leave small residues; rent shortfalls are hundreds of dollars, so a
-    modest window can't mask actual unpaid rent. */
-const UTILITY_ONLY_TOLERANCE = 10;
 
 export type LateFeeResult = {
   ran: boolean;
@@ -76,18 +71,10 @@ export async function applyMonthlyLateFees(
   // leaves the month open for tomorrow.
   const graceDate = `${period}-0${GRACE_DAY}`;
   const coveredDate = `${period}-0${GRACE_DAY + 1}`;
-  const { data: newestBank, error: coverError } = await supabase
-    .from("reconciliation_statements")
-    .select("max_deposit_date")
-    .eq("source", "bank")
-    .not("max_deposit_date", "is", null)
-    .order("max_deposit_date", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const { till: coversTill, error: coverError } = await bankCoversTill(supabase);
   if (coverError) {
-    return { ran: false, error: coverError.message, period };
+    return { ran: false, error: coverError, period };
   }
-  const coversTill = newestBank?.max_deposit_date ?? null;
   if (!coversTill || coversTill < coveredDate) {
     return {
       ran: false,
@@ -170,13 +157,6 @@ export async function applyMonthlyLateFees(
     }
   }
 
-  // Previous calendar month ("2026-08" → "2026-07") for the utilities-only check.
-  const [pYear, pMonth] = period.split("-").map(Number);
-  const prevPeriod =
-    pMonth === 1
-      ? `${pYear - 1}-12`
-      : `${pYear}-${String(pMonth - 1).padStart(2, "0")}`;
-
   let chargedCount = 0;
   let skippedExistingFee = 0;
   let skippedUtilityOnly = 0;
@@ -216,22 +196,7 @@ export async function applyMonthlyLateFees(
     // Utilities-only balances are exempt: when the balance is similar to
     // the utility charges posted this month and/or last month, rent is
     // paid and only a utility share is pending — no fee.
-    const utilInMonth = (month: string) =>
-      (charges.get(row.id) ?? [])
-        .filter(
-          (c) =>
-            c.kind === "utility_overage" &&
-            (c.charged_on ?? "").slice(0, 7) === month,
-        )
-        .reduce((s, c) => s + Number(c.amount), 0);
-    const utilCur = utilInMonth(period);
-    const utilPrev = utilInMonth(prevPeriod);
-    const utilityOnly = [utilCur, utilPrev, utilCur + utilPrev].some(
-      (candidate) =>
-        candidate > 0 &&
-        Math.abs(netBalance - candidate) <= UTILITY_ONLY_TOLERANCE,
-    );
-    if (utilityOnly) {
+    if (owesOnlyUtilities(netBalance, charges.get(row.id) ?? [], period)) {
       skippedUtilityOnly++;
       continue;
     }
